@@ -16,6 +16,7 @@ cp MuyuHelper "$OUT/Contents/MacOS/MuyuHelper"
 cp "$HERE/Info.plist" "$OUT/Contents/Info.plist"
 cp "$ROOT/patch.py" "$OUT/Contents/Resources/patch.py"
 cp "$ROOT/provider/translation-provider.js" "$OUT/Contents/Resources/translation-provider.js"
+cp -R "$HERE/ui" "$OUT/Contents/Resources/ui"
 
 codesign --force --deep --sign - "$OUT" 2>/dev/null || true
 echo "完成：$OUT"

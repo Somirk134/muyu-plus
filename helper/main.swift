@@ -1,5 +1,6 @@
-// Muyu 助手 —— 菜单栏常驻
+// Muyu 助手 —— 可视化面板（magpie 风格）
 import Cocoa
+import WebKit
 
 let APP = "/Applications/Muyu.app"
 let OUT = APP + "/Contents/Resources/app.asar.unpacked/out"
@@ -7,257 +8,439 @@ let ASSETS = OUT + "/renderer/assets"
 let CHUNKS = OUT + "/main/chunks"
 let MUYU_DIR = (("~/.muyu") as NSString).expandingTildeInPath
 let CONFIG = MUYU_DIR + "/translation-provider.json"
+let LOG = MUYU_DIR + "/provider.log"
+let REPO = "lancemorii-git/muyu-plus"
+let SELF_VERSION = "1.1"
+let SUPPORTED = ["2.0.1", "2.0.3"]
 
-final class Helper: NSObject, NSApplicationDelegate {
+func sh(_ args: [String]) -> (Int32, String) {
+    let p = Process()
+    p.executableURL = URL(fileURLWithPath: args[0])
+    p.arguments = Array(args.dropFirst())
+    let pipe = Pipe(); p.standardOutput = pipe; p.standardError = pipe
+    do { try p.run() } catch { return (-1, "\(error)") }
+    p.waitUntilExit()
+    let d = pipe.fileHandleForReading.readDataToEndOfFile()
+    return (p.terminationStatus, String(data: d, encoding: .utf8) ?? "")
+}
+
+func findNode() -> String? {
+    let home = FileManager.default.homeDirectoryForCurrentUser.path
+    var list = ["/opt/homebrew/bin/node", "/usr/local/bin/node", "/usr/bin/node"]
+    if let dirs = try? FileManager.default.contentsOfDirectory(atPath: home + "/.nvm/versions/node") {
+        for d in dirs.sorted(by: >) { list.append("\(home)/.nvm/versions/node/\(d)/bin/node") }
+    }
+    return list.first { FileManager.default.isExecutableFile(atPath: $0) }
+}
+
+func readJSON(_ path: String) -> [String: Any] {
+    guard let d = FileManager.default.contents(atPath: path),
+          let j = try? JSONSerialization.jsonObject(with: d) as? [String: Any] else { return [:] }
+    return j
+}
+
+func readText(_ path: String) -> String {
+    (try? String(contentsOfFile: path, encoding: .utf8)) ?? ""
+}
+
+func muyuVersion() -> String? {
+    guard let d = NSDictionary(contentsOfFile: APP + "/Contents/Info.plist"),
+          let v = d["CFBundleShortVersionString"] as? String else { return nil }
+    return v
+}
+
+func storeFile() -> String? {
+    guard let names = try? FileManager.default.contentsOfDirectory(atPath: ASSETS) else { return nil }
+    for n in names where n.hasPrefix("store-") && n.hasSuffix(".js") {
+        let p = ASSETS + "/" + n
+        if readText(p).contains("function kW(e)") { return p }
+    }
+    return nil
+}
+
+func appFile() -> String? {
+    guard let names = try? FileManager.default.contentsOfDirectory(atPath: ASSETS) else { return nil }
+    for n in names where n.hasPrefix("App-") && n.hasSuffix(".js") {
+        let p = ASSETS + "/" + n
+        if readText(p).contains("muyu.upgrade.notice") { return p }
+    }
+    return nil
+}
+
+func chunkFile() -> String? {
+    guard let names = try? FileManager.default.contentsOfDirectory(atPath: CHUNKS) else { return nil }
+    for n in names where n.hasPrefix("browser-identity-mode-store-") && n.hasSuffix(".js") {
+        let p = CHUNKS + "/" + n
+        if readText(p).contains("X-Request-Id") { return p }
+    }
+    return nil
+}
+
+func isRunning() -> [Int] {
+    let (_, out) = sh(["/usr/bin/pgrep", "-f", APP + "/Contents/MacOS/Muyu"])
+    return out.split(separator: "\n").compactMap { Int($0.trimmingCharacters(in: .whitespaces)) }
+}
+
+func patchItems() -> [[String: Any]] {
+    let store = storeFile().map(readText) ?? ""
+    let app = appFile().map(readText) ?? ""
+    let chunk = chunkFile().map(readText) ?? ""
+    return [
+        ["id": "kW", "ok": store.contains("/*muyu:active*/")],
+        ["id": "Pro", "ok": store.contains("/*muyu:pro*/")],
+        ["id": "AW", "ok": store.contains("/*muyu:gate*/")],
+        ["id": "徽章", "ok": app.contains("if(!0)return{name:a")],
+        ["id": "send", "ok": chunk.contains("async __muyuSend(e){")],
+        ["id": "翻译", "ok": chunk.contains("e.path===`/api/v1/translations`")],
+    ]
+}
+
+func accountInfo() -> [String: Any] {
+    let a = readJSON(("~/Library/Application Support/Muyu/muyu/account.json" as NSString).expandingTildeInPath)
+    let acc = a["access"] as? [String: Any] ?? [:]
+    let state = acc["state"] as? String ?? "none"
+    let until = acc["activeUntil"] as? String
+    var days = -1
+    var active = false
+    if let u = until {
+        let f = ISO8601DateFormatter()
+        f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        var date = f.date(from: u)
+        if date == nil {
+            f.formatOptions = [.withInternetDateTime]
+            date = f.date(from: u)
+        }
+        if let date = date {
+            days = Calendar.current.dateComponents([.day], from: Date(), to: date).day ?? -1
+            active = date > Date()
+        }
+    }
+    if state == "expired" || state == "none" { active = false }
+    if (a["banned"] as? Bool) == true { active = false }
+    return ["state": state, "activeUntil": until ?? "", "daysLeft": days, "active": active]
+}
+
+final class Helper: NSObject, NSApplicationDelegate, WKScriptMessageHandler, WKNavigationDelegate {
+    var window: NSWindow!
+    var web: WKWebView!
     var statusItem: NSStatusItem!
-    var timer: Timer?
 
     func applicationDidFinishLaunching(_ note: Notification) {
         NSApp.setActivationPolicy(.accessory)
+        buildMenuBar()
+        buildWindow()
+        showWindow()
+    }
+
+    // ---------- 菜单栏 ----------
+    func buildMenuBar() {
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         if let b = statusItem.button {
             b.title = "沐"
             b.font = .systemFont(ofSize: 15, weight: .semibold)
-            b.action = #selector(openMenu)
+            b.action = #selector(toggleWindow)
             b.target = self
         }
-        refresh()
-        timer = Timer.scheduledTimer(withTimeInterval: 5, repeats: true) { _ in self.refresh() }
     }
 
-    // ---------- 状态 ----------
-    func storeFile() -> String? {
-        guard let names = try? FileManager.default.contentsOfDirectory(atPath: ASSETS) else { return nil }
-        for n in names where n.hasPrefix("store-") && n.hasSuffix(".js") {
-            let p = ASSETS + "/" + n
-            if let s = try? String(contentsOfFile: p, encoding: .utf8), s.contains("function kW(e)") { return p }
+    @objc func toggleWindow() {
+        if window.isVisible { window.orderOut(nil) } else { showWindow() }
+    }
+
+    // ---------- 窗口 ----------
+    func buildWindow() {
+        let rect = NSRect(x: 0, y: 0, width: 430, height: 660)
+        window = NSWindow(contentRect: rect,
+                          styleMask: [.titled, .closable, .miniaturizable, .fullSizeContentView],
+                          backing: .buffered, defer: false)
+        window.titlebarAppearsTransparent = true
+        window.titleVisibility = .hidden
+        window.isMovableByWindowBackground = true
+        window.backgroundColor = .clear
+        window.isOpaque = false
+        window.level = .floating
+        window.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+        window.title = "Muyu 助手"
+
+        let cfg = WKWebViewConfiguration()
+        cfg.preferences.setValue(true, forKey: "developerExtrasEnabled")
+        cfg.userContentController.add(self, name: "native")
+        web = WKWebView(frame: rect, configuration: cfg)
+        web.navigationDelegate = self
+        web.setValue(false, forKey: "drawsBackground")
+        web.autoresizingMask = [.width, .height]
+
+        let container = NSView(frame: rect)
+        container.wantsLayer = true
+        container.layer?.cornerRadius = 18
+        container.layer?.masksToBounds = true
+        container.addSubview(web)
+        window.contentView = container
+
+        if let res = Bundle.main.resourcePath,
+           let url = URL(string: "file://" + res + "/ui/index.html") {
+            web.loadFileURL(url, allowingReadAccessTo: URL(fileURLWithPath: res))
         }
-        return nil
+
+        NotificationCenter.default.addObserver(self, selector: #selector(winClosed), name: NSWindow.willCloseNotification, object: window)
     }
 
-    func isPatched() -> Bool {
-        guard let p = storeFile(), let s = try? String(contentsOfFile: p, encoding: .utf8) else { return false }
-        return s.contains("/*muyu:active*/") && s.contains("/*muyu:pro*/")
+    @objc func winClosed() { /* 可保留 */ }
+
+    func showWindow() {
+        window.center()
+        window.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
+        pushState()
     }
 
-    func isRunning() -> Bool {
-        let p = Process()
-        p.executableURL = URL(fileURLWithPath: "/usr/bin/pgrep")
-        p.arguments = ["-f", APP + "/Contents/MacOS/Muyu"]
-        let pipe = Pipe(); p.standardOutput = pipe
-        try? p.run(); p.waitUntilExit()
-        return (pipe.fileHandleForReading.readDataToEndOfFile().count) > 0
-    }
-
-    func refresh() {
-        let ok = isPatched()
-        statusItem.button?.title = ok ? "沐" : "沐!"
-        statusItem.button?.toolTip = ok ? "Muyu 已修复" : "Muyu 未修复（可能刚更新）"
-    }
-
-    // ---------- 菜单 ----------
-    @objc func openMenu() {
-        let m = NSMenu()
-        let state = isPatched() ? "✅ 补丁已生效" : "⚠️ 未修复"
-        let runState = isRunning() ? "运行中" : "未运行"
-        let info = NSMenuItem(title: "\(state) · Muyu \(runState)", action: nil, keyEquivalent: "")
-        info.isEnabled = false
-        m.addItem(info)
-        m.addItem(.separator())
-
-        m.addItem(withTitle: "一键修复（打补丁 + 重启）", action: #selector(oneClick), keyEquivalent: "r").target = self
-        m.addItem(withTitle: "一键恢复（还原官方）", action: #selector(oneRestore), keyEquivalent: "").target = self
-        m.addItem(.separator())
-
-        let ch = NSMenuItem(title: "翻译通道", action: nil, keyEquivalent: "")
-        let sub = NSMenu()
-        let mode = (readConfig()["mode"] as? String) ?? "auto"
-        for (key, title) in [("auto", "自动（官方 Pro 优先）"), ("official", "只用官方"), ("local", "只用本地")] {
-            let it = NSMenuItem(title: title, action: #selector(setChannel(_:)), keyEquivalent: "")
-            it.target = self; it.representedObject = key
-            it.state = (mode == key) ? .on : .off
-            sub.addItem(it)
+    // ---------- JS 桥 ----------
+    func userContentController(_ uc: WKUserContentController, didReceive message: WKScriptMessage) {
+        guard let body = message.body as? [String: Any], let cmd = body["cmd"] as? String else { return }
+        switch cmd {
+        case "init", "refresh": pushState()
+        case "apply": applyPatch()
+        case "revert": revertPatch()
+        case "restart": restartMuyu()
+        case "saveConfig": saveConfig(body)
+        case "test": testTranslation()
+        case "checkUpdate": checkUpdate()
+        case "installUpdate": installUpdate()
+        case "openUrl": if let u = body["url"] as? String, let url = URL(string: u) { NSWorkspace.shared.open(url) }
+        case "openLog": NSWorkspace.shared.open(URL(fileURLWithPath: LOG))
+        case "openConfigDir": NSWorkspace.shared.open(URL(fileURLWithPath: MUYU_DIR))
+        case "quit": NSApp.terminate(nil)
+        default: break
         }
-        ch.submenu = sub
-        m.addItem(ch)
+    }
 
-        m.addItem(withTitle: "翻译设置…", action: #selector(settings), keyEquivalent: ",").target = self
-        m.addItem(withTitle: "测试翻译", action: #selector(testTranslation), keyEquivalent: "t").target = self
-        m.addItem(.separator())
-        m.addItem(withTitle: "重启 Muyu", action: #selector(restartMuyu), keyEquivalent: "").target = self
-        m.addItem(withTitle: "打开翻译日志", action: #selector(openLog), keyEquivalent: "").target = self
-        m.addItem(.separator())
-        m.addItem(withTitle: "退出", action: #selector(quit), keyEquivalent: "q").target = self
+    func js(_ code: String) {
+        DispatchQueue.main.async { self.web.evaluateJavaScript(code, completionHandler: nil) }
+    }
 
-        statusItem.menu = m
-        statusItem.button?.performClick(nil)
-        statusItem.menu = nil
+    func pushState() {
+        let v = muyuVersion()
+        let items = patchItems()
+        let cfg = readJSON(CONFIG)
+        let logTail = readText(LOG).split(separator: "\n").suffix(6).joined(separator: "\n")
+        let state: [String: Any] = [
+            "muyu": [
+                "installed": FileManager.default.fileExists(atPath: APP),
+                "version": v ?? "—",
+                "running": !isRunning().isEmpty,
+                "pids": isRunning(),
+                "supported": SUPPORTED,
+                "compatible": v.map { SUPPORTED.contains($0) } ?? false,
+            ],
+            "patch": ["total": items.count, "items": items],
+            "account": accountInfo(),
+            "config": [
+                "enabled": cfg["enabled"] as? Bool ?? true,
+                "mode": cfg["mode"] as? String ?? "auto",
+                "baseUrl": cfg["baseUrl"] as? String ?? "",
+                "model": cfg["model"] as? String ?? "",
+                "hasKey": !(cfg["apiKey"] as? String ?? "").isEmpty,
+                "maskedKey": mask(cfg["apiKey"] as? String ?? ""),
+            ],
+            "logTail": logTail.isEmpty ? "（暂无调用记录）" : logTail,
+            "self": ["version": SELF_VERSION],
+        ]
+        if let data = try? JSONSerialization.data(withJSONObject: state),
+           let json = String(data: data, encoding: .utf8) {
+            js("window.__onState(\(json))")
+        }
+    }
+
+    func mask(_ k: String) -> String {
+        guard k.count > 10 else { return k }
+        return k.prefix(4) + String(repeating: "*", count: 8) + k.suffix(4)
     }
 
     // ---------- 动作 ----------
-    func findNode() -> String? {
-        let home = FileManager.default.homeDirectoryForCurrentUser.path
-        var list = ["/opt/homebrew/bin/node", "/usr/local/bin/node", "/usr/bin/node"]
-        if let dirs = try? FileManager.default.contentsOfDirectory(atPath: home + "/.nvm/versions/node") {
-            for d in dirs.sorted(by: >) { list.append("\(home)/.nvm/versions/node/\(d)/bin/node") }
+    func resource(_ n: String) -> String {
+        (Bundle.main.resourcePath ?? "") + "/" + n
+    }
+
+    func applyPatch() {
+        DispatchQueue.global().async {
+            let (code, out) = sh(["/usr/bin/python3", self.resource("patch.py")])
+            DispatchQueue.main.async {
+                self.js("window.__onResult(\(self.json(["id": "apply", "ok": code == 0, "message": out, "toast": code == 0 ? "补丁已应用" : "修复失败"])))")
+                if code == 0 { self.restartMuyu(silent: true) }
+                self.pushState()
+            }
         }
-        return list.first { FileManager.default.isExecutableFile(atPath: $0) }
     }
 
-    @discardableResult
-    func shell(_ args: [String]) -> (Int32, String) {
-        let p = Process()
-        p.executableURL = URL(fileURLWithPath: args[0])
-        p.arguments = Array(args.dropFirst())
-        let pipe = Pipe()
-        p.standardOutput = pipe; p.standardError = pipe
-        do { try p.run() } catch { return (-1, "\(error)") }
-        p.waitUntilExit()
-        let data = pipe.fileHandleForReading.readDataToEndOfFile()
-        return (p.terminationStatus, String(data: data, encoding: .utf8) ?? "")
-    }
-
-    func resource(_ name: String) -> String {
-        Bundle.main.resourcePath.map { $0 + "/" + name } ?? name
-    }
-
-    @objc func oneClick() {
-        let py = "/usr/bin/python3"
-        let (code, out) = shell([py, resource("patch.py")])
-        if code != 0 {
-            alert("修复失败", out)
-            return
+    func revertPatch() {
+        DispatchQueue.global().async {
+            let (code, out) = sh(["/usr/bin/python3", self.resource("patch.py"), "--revert"])
+            DispatchQueue.main.async {
+                self.js("window.__onResult(\(self.json(["id": "revert", "ok": code == 0, "message": out, "toast": code == 0 ? "已还原官方" : "恢复失败"])))")
+                if code == 0 { self.restartMuyu(silent: true) }
+                self.pushState()
+            }
         }
-        restartMuyuNow(silent: true)
-        alert("修复完成", "补丁已应用，Muyu 已重启。\n\n" + out.suffix(400))
-        refresh()
     }
 
-    @objc func oneRestore() {
-        let a = NSAlert()
-        a.messageText = "一键恢复"
-        a.informativeText = "会把 Muyu 还原成官方原版（撤销所有补丁）并重启。\n翻译网关配置会保留。"
-        a.addButton(withTitle: "恢复")
-        a.addButton(withTitle: "取消")
-        NSApp.activate(ignoringOtherApps: true)
-        guard a.runModal() == .alertFirstButtonReturn else { return }
+    func restartMuyu() { restartMuyu(silent: false) }
 
-        let (code, out) = shell(["/usr/bin/python3", resource("patch.py"), "--revert"])
-        if code != 0 { alert("恢复失败", out); return }
-        restartMuyuNow(silent: true)
-        alert("已恢复", "Muyu 已还原为官方版本并重启。\n\n" + out.suffix(300))
-        refresh()
-    }
-
-    @objc func setChannel(_ sender: NSMenuItem) {
-        guard let key = sender.representedObject as? String else { return }
-        var cfg = readConfig()
-        cfg["mode"] = key
-        if cfg["enabled"] == nil { cfg["enabled"] = true }
-        writeConfig(cfg)
-        let names = ["auto": "自动（官方优先）", "official": "只用官方", "local": "只用本地"]
-        alert("翻译通道已切换", names[key] ?? key)
-    }
-
-    @objc func restartMuyu() { restartMuyuNow(silent: false) }
-
-    func restartMuyuNow(silent: Bool) {
-        if isRunning() {
-            _ = shell(["/usr/bin/osascript", "-e", "quit app \"Muyu\""])
+    func restartMuyu(silent: Bool) {
+        if !isRunning().isEmpty {
+            _ = sh(["/usr/bin/osascript", "-e", "quit app \"Muyu\""])
             Thread.sleep(forTimeInterval: 3)
         }
-        _ = shell(["/usr/bin/osascript", "-e", "tell application \"Finder\" to open POSIX file \"\(APP)\""])
-        if !silent { alert("已重启", "Muyu 正在启动。") }
+        _ = sh(["/usr/bin/osascript", "-e", "tell application \"Finder\" to open POSIX file \"\(APP)\""])
+        if !silent {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1) { self.pushState() }
+        }
     }
 
-    @objc func openLog() {
-        _ = shell(["/usr/bin/open", MUYU_DIR + "/provider.log"])
-    }
-
-    // ---------- 翻译设置 ----------
-    func readConfig() -> [String: Any] {
-        guard let d = FileManager.default.contents(atPath: CONFIG),
-              let j = try? JSONSerialization.jsonObject(with: d) as? [String: Any] else { return [:] }
-        return j
-    }
-
-    func writeConfig(_ c: [String: Any]) {
+    func saveConfig(_ b: [String: Any]) {
+        var cfg = readJSON(CONFIG)
+        cfg["enabled"] = b["enabled"] as? Bool ?? true
+        cfg["mode"] = b["mode"] as? String ?? "auto"
+        cfg["baseUrl"] = b["baseUrl"] as? String ?? ""
+        cfg["model"] = b["model"] as? String ?? ""
+        if let k = b["apiKey"] as? String, !k.isEmpty { cfg["apiKey"] = k }
+        if cfg["temperature"] == nil { cfg["temperature"] = 0.2 }
+        if cfg["stream"] == nil { cfg["stream"] = true }
         try? FileManager.default.createDirectory(atPath: MUYU_DIR, withIntermediateDirectories: true)
-        if let d = try? JSONSerialization.data(withJSONObject: c, options: [.prettyPrinted, .sortedKeys]) {
+        if let d = try? JSONSerialization.data(withJSONObject: cfg, options: [.prettyPrinted, .sortedKeys]) {
             try? d.write(to: URL(fileURLWithPath: CONFIG))
         }
-    }
-
-    @objc func settings() {
-        let cfg = readConfig()
-        let a = NSAlert()
-        a.messageText = "翻译设置"
-        a.informativeText = "任意 OpenAI 兼容接口。保存后下一次翻译立即生效。"
-        a.addButton(withTitle: "保存")
-        a.addButton(withTitle: "取消")
-
-        let w: CGFloat = 420
-        let box = NSView(frame: NSRect(x: 0, y: 0, width: w, height: 120))
-        func field(_ y: CGFloat, _ label: String, _ val: String) -> NSTextField {
-            let l = NSTextField(labelWithString: label)
-            l.frame = NSRect(x: 0, y: y + 24, width: w, height: 15)
-            l.font = .systemFont(ofSize: 11); l.textColor = .secondaryLabelColor
-            let f = NSTextField(frame: NSRect(x: 0, y: y, width: w, height: 24))
-            f.stringValue = val; f.font = .monospacedSystemFont(ofSize: 11, weight: .regular)
-            box.addSubview(l); box.addSubview(f)
-            return f
-        }
-        let base = field(84, "Base URL", cfg["baseUrl"] as? String ?? "https://api.deepseek.com/v1")
-        let key = field(48, "API Key", cfg["apiKey"] as? String ?? "")
-        let model = field(12, "模型", cfg["model"] as? String ?? "deepseek-chat")
-        a.accessoryView = box
-        NSApp.activate(ignoringOtherApps: true)
-        guard a.runModal() == .alertFirstButtonReturn else { return }
-
-        var next = cfg
-        next["enabled"] = true
-        next["baseUrl"] = base.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
-        next["apiKey"] = key.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
-        next["model"] = model.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
-        if next["temperature"] == nil { next["temperature"] = 0.2 }
-        if next["stream"] == nil { next["stream"] = true }
-        writeConfig(next)
-
-        // 确保 provider 存在
         let provided = MUYU_DIR + "/translation-provider.js"
         if !FileManager.default.fileExists(atPath: provided) {
             try? FileManager.default.copyItem(atPath: resource("translation-provider.js"), toPath: provided)
         }
-        alert("已保存", "下一次翻译就会走你的接口。")
+        js("window.__onResult(\(json(["id": "save", "ok": true, "toast": "配置已保存"])))")
+        pushState()
     }
 
-    @objc func testTranslation() {
-        guard let node = findNode() else { alert("测试失败", "找不到 node"); return }
-        let script = """
-        const p = require(process.env.HOME + '/.muyu/translation-provider.js');
-        p.handle({body:{text:'Open src/index.ts and fix the failing test',source:'en',target:'zh-Hans',purpose:'REPLY_FOR_READER'}})
-         .then(async r => { if (!r) { console.log('enabled=false'); process.exit(1);} 
-           const t = await r.text(); const d = /event: done\\ndata: (.+)/.exec(t); const e = /event: error\\ndata: (.+)/.exec(t);
-           if (d) console.log('OK ' + JSON.parse(d[1]).text); else console.log('ERR ' + (e?JSON.parse(e[1]).message:t.slice(0,200)));
-         }).catch(e => console.log('ERR ' + e.message));
-        """
-        let (code, out) = shell([node, "-e", script])
-        alert(code == 0 ? "翻译测试" : "翻译测试失败", out.trimmingCharacters(in: .whitespacesAndNewlines))
+    func testTranslation() {
+        DispatchQueue.global().async {
+            guard let node = findNode() else {
+                DispatchQueue.main.async { self.js("window.__onResult(\(self.json(["id": "test", "ok": false, "message": "找不到 node"])))") }
+                return
+            }
+            let script = """
+            const p = require(process.env.HOME + '/.muyu/translation-provider.js');
+            p.handle({body:{text:'Open src/index.ts and fix the failing test ⟦1⟧',source:'en',target:'zh-Hans',purpose:'REPLY_FOR_READER'}})
+             .then(async r => { if (!r) { console.log('enabled=false'); process.exit(1); }
+               const t = await r.text(); const d = /event: done\\ndata: (.+)/.exec(t); const e = /event: error\\ndata: (.+)/.exec(t);
+               if (d) console.log('→ ' + JSON.parse(d[1]).text); else console.log('✗ ' + (e?JSON.parse(e[1]).message:t.slice(0,200)));
+             }).catch(e => console.log('✗ ' + e.message));
+            """
+            let (code, out) = sh([node, "-e", script])
+            DispatchQueue.main.async {
+                self.js("window.__onResult(\(self.json(["id": "test", "ok": code == 0, "message": out.trimmingCharacters(in: .whitespacesAndNewlines)])))")
+            }
+        }
     }
 
-    func alert(_ title: String, _ msg: String) {
-        let a = NSAlert()
-        a.messageText = title
-        a.informativeText = msg
-        a.addButton(withTitle: "好")
-        NSApp.activate(ignoringOtherApps: true)
-        a.runModal()
+    // ---------- 更新 ----------
+    func checkUpdate() {
+        DispatchQueue.global().async {
+            guard let url = URL(string: "https://gitee.com/api/v5/repos/\(REPO)/releases/latest") else { return }
+            var req = URLRequest(url: url); req.timeoutInterval = 15
+            let sem = DispatchSemaphore(value: 0)
+            var payload: [String: Any] = [:]
+            URLSession.shared.dataTask(with: req) { data, _, _ in
+                if let d = data, let j = try? JSONSerialization.jsonObject(with: d) as? [String: Any] { payload = j }
+                sem.signal()
+            }.resume()
+            _ = sem.wait(timeout: .now() + 20)
+
+            let tag = (payload["tag_name"] as? String ?? "").replacingOccurrences(of: "v", with: "")
+            let body = payload["body"] as? String ?? ""
+            let assets = payload["assets"] as? [[String: Any]] ?? []
+            let zip = assets.first {
+                let n = $0["name"] as? String ?? ""
+                return n.hasSuffix(".zip") && n.contains("MuyuHelper")
+            }
+            let dl = zip?["browser_download_url"] as? String
+
+            let newer = tag.compare(SELF_VERSION, options: .numeric) == .orderedDescending
+            let msg = newer
+                ? "最新版本 v\(tag)\n\n\(body)"
+                : "当前 v\(SELF_VERSION) 已是最新（远端 v\(tag.isEmpty ? "?" : tag)）"
+            let payloadOut: [String: Any] = [
+                "id": "update",
+                "ok": newer,
+                "message": msg,
+                "canInstall": newer && dl != nil,
+            ]
+            DispatchQueue.main.async {
+                self.js("window.__onResult(\(self.json(payloadOut)))")
+                self.pendingZip = dl
+            }
+        }
     }
 
-    @objc func quit() { NSApp.terminate(nil) }
+    var pendingZip: String?
+
+    func installUpdate() {
+        guard let dl = pendingZip, let url = URL(string: dl) else { return }
+        js("window.__onResult(\(json(["id": "install", "ok": true, "message": "正在下载…"])))")
+        DispatchQueue.global().async {
+            let tmp = NSTemporaryDirectory() + "muyu-update-\(Int(Date().timeIntervalSince1970))"
+            try? FileManager.default.createDirectory(atPath: tmp, withIntermediateDirectories: true)
+            let zipPath = tmp + "/update.zip"
+
+            var req = URLRequest(url: url); req.timeoutInterval = 120
+            let sem = DispatchSemaphore(value: 0)
+            var ok = false
+            URLSession.shared.downloadTask(with: req) { loc, _, _ in
+                if let loc = loc { try? FileManager.default.moveItem(at: loc, to: URL(fileURLWithPath: zipPath)); ok = true }
+                sem.signal()
+            }.resume()
+            _ = sem.wait(timeout: .now() + 180)
+
+            guard ok else {
+                DispatchQueue.main.async { self.js("window.__onResult(\(self.json(["id": "install", "ok": false, "message": "下载失败"])))") }
+                return
+            }
+
+            let (uc, _) = sh(["/usr/bin/ditto", "-x", "-k", zipPath, tmp + "/app"])
+            guard uc == 0 else {
+                DispatchQueue.main.async { self.js("window.__onResult(\(self.json(["id": "install", "ok": false, "message": "解压失败"])))") }
+                return
+            }
+            let names = (try? FileManager.default.contentsOfDirectory(atPath: tmp + "/app")) ?? []
+            guard let appName = names.first(where: { $0.hasSuffix(".app") }) else { return }
+            let newApp = tmp + "/app/" + appName
+            let target = Bundle.main.bundleURL.path
+            let script = """
+            #!/bin/bash
+            sleep 2
+            rm -rf "\(target)"
+            cp -R "\(newApp)" "\(target)"
+            open "\(target)"
+            rm -rf "\(tmp)"
+            """
+            let scriptPath = tmp + "/install.sh"
+            try? script.write(toFile: scriptPath, atomically: true, encoding: .utf8)
+            _ = sh(["/bin/chmod", "+x", scriptPath])
+            let p = Process()
+            p.executableURL = URL(fileURLWithPath: "/bin/bash")
+            p.arguments = [scriptPath]
+            try? p.run()
+
+            DispatchQueue.main.async {
+                self.js("window.__onResult(\(self.json(["id": "install", "ok": true, "message": "更新完成，即将重启…"])))")
+                DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { NSApp.terminate(nil) }
+            }
+        }
+    }
+
+    func json(_ d: [String: Any]) -> String {
+        guard let data = try? JSONSerialization.data(withJSONObject: d),
+              let s = String(data: data, encoding: .utf8) else { return "{}" }
+        return s
+    }
 }
 
 let app = NSApplication.shared
-let d = Helper()
-app.delegate = d
+let helper = Helper()
+app.delegate = helper
 app.run()

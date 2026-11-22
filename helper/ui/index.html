@@ -1,0 +1,151 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Muyu 助手</title>
+<link rel="stylesheet" href="style.css" />
+</head>
+<body>
+<div class="app">
+
+  <header class="header">
+    <div class="brand">
+      <div class="logo">沐</div>
+      <div class="brand-text">
+        <div class="name">Muyu 助手</div>
+        <div class="sub" id="sub">正在检测…</div>
+      </div>
+    </div>
+    <div class="head-actions">
+      <button class="icon" id="btn-refresh" title="刷新">⟳</button>
+      <button class="icon" id="btn-reveal" title="打开配置目录">⌘</button>
+      <button class="icon" id="btn-settings" title="设置">⚙</button>
+    </div>
+  </header>
+
+  <nav class="tabs" id="tabs">
+    <button class="tab active" data-tab="status">状态</button>
+    <button class="tab" data-tab="trans">翻译</button>
+    <button class="tab" data-tab="about">关于</button>
+  </nav>
+
+  <main class="content">
+
+    <!-- ================= 状态 ================= -->
+    <section class="pane active" id="pane-status">
+
+      <div class="alert hidden" id="ver-alert">
+        <span class="alert-icon">⚠</span>
+        <div>
+          <div class="alert-title" id="ver-alert-title">版本未验证</div>
+          <div class="alert-body" id="ver-alert-body"></div>
+        </div>
+      </div>
+
+      <div class="card hero">
+        <div class="hero-left">
+          <div class="hero-label">Muyu 版本</div>
+          <div class="hero-value" id="muyu-version">—</div>
+          <div class="hero-meta" id="muyu-meta">检测中…</div>
+        </div>
+        <div class="badge" id="compat-badge">—</div>
+      </div>
+
+      <div class="card">
+        <div class="card-head">
+          <span class="card-title">补丁状态</span>
+          <span class="pill" id="patch-pill">—</span>
+        </div>
+        <div class="patch-row" id="patch-row"></div>
+        <div class="row2">
+          <button class="btn primary" id="btn-fix">一键修复</button>
+          <button class="btn ghost" id="btn-restore">一键恢复</button>
+        </div>
+      </div>
+
+      <div class="grid2">
+        <div class="card mini">
+          <div class="mini-label">账号 Pro</div>
+          <div class="mini-value" id="pro-state">—</div>
+          <div class="mini-sub" id="pro-sub">—</div>
+        </div>
+        <div class="card mini">
+          <div class="mini-label">Muyu 进程</div>
+          <div class="mini-value" id="run-state">—</div>
+          <div class="mini-sub" id="run-sub">—</div>
+        </div>
+      </div>
+
+      <button class="btn wide" id="btn-restart">重启 Muyu</button>
+    </section>
+
+    <!-- ================= 翻译 ================= -->
+    <section class="pane" id="pane-trans">
+      <div class="card">
+        <div class="card-head">
+          <span class="card-title">翻译通道</span>
+          <span class="switch"><input type="checkbox" id="enabled" /><span>启用接管</span></span>
+        </div>
+        <div class="segmented" id="mode-seg">
+          <button data-mode="auto" class="active">自动</button>
+          <button data-mode="official">官方</button>
+          <button data-mode="local">本地</button>
+        </div>
+        <p class="hint" id="mode-hint">官方 Pro 有效时优先官方，失效或失败自动回落本地。</p>
+      </div>
+
+      <div class="card">
+        <div class="card-head"><span class="card-title">服务配置</span></div>
+        <label class="field"><span>Base URL</span><input id="baseUrl" placeholder="https://api.deepseek.com/v1" spellcheck="false" /></label>
+        <label class="field"><span>API Key</span><input id="apiKey" type="password" placeholder="sk-…" spellcheck="false" autocomplete="off" /></label>
+        <label class="field"><span>模型</span><input id="model" placeholder="deepseek-chat" spellcheck="false" /></label>
+        <div class="row2">
+          <button class="btn primary" id="btn-save">保存</button>
+          <button class="btn" id="btn-test">测试连接</button>
+        </div>
+        <div class="testout hidden" id="testout"><span id="test-status"></span><pre id="test-text"></pre></div>
+      </div>
+
+      <div class="card">
+        <div class="card-head"><span class="card-title">最近调用</span><button class="btn link" id="btn-log">打开日志</button></div>
+        <pre class="log" id="logbox">—</pre>
+      </div>
+    </section>
+
+    <!-- ================= 关于 ================= -->
+    <section class="pane" id="pane-about">
+      <div class="card">
+        <div class="card-head"><span class="card-title">Muyu 助手</span><span class="pill" id="self-version">v1.0</span></div>
+        <p class="hint">Pro 解锁 + 翻译接管 + 版本自适应补丁。</p>
+        <button class="btn primary wide" id="btn-check-update">检查更新</button>
+        <div class="update hidden" id="update-box">
+          <div class="update-title" id="update-title"></div>
+          <div class="update-body" id="update-body"></div>
+          <button class="btn primary wide hidden" id="btn-install">下载并安装</button>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-head"><span class="card-title">适配的 Muyu 版本</span></div>
+        <ul class="verlist" id="verlist"></ul>
+        <p class="hint">其他版本仍可尝试修复，但可能失效。修复后请点「测试翻译」验证。</p>
+      </div>
+
+      <div class="card">
+        <div class="card-head"><span class="card-title">项目</span></div>
+        <button class="btn wide" id="btn-open-repo">在浏览器打开 Gitee 仓库</button>
+      </div>
+    </section>
+
+  </main>
+
+  <footer class="footer">
+    <span id="foot-time">—</span>
+    <span class="grow"></span>
+    <button class="btn link" id="btn-quit">退出</button>
+  </footer>
+</div>
+<script src="app.js"></script>
+</body>
+</html>
