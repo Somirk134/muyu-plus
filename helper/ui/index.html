@@ -27,6 +27,7 @@
   <nav class="tabs" id="tabs">
     <button class="tab active" data-tab="status">状态</button>
     <button class="tab" data-tab="trans">翻译</button>
+    <button class="tab" data-tab="versions">版本</button>
     <button class="tab" data-tab="about">关于</button>
   </nav>
 
@@ -110,6 +111,28 @@
       <div class="card">
         <div class="card-head"><span class="card-title">最近调用</span><button class="btn link" id="btn-log">打开日志</button></div>
         <pre class="log" id="logbox">—</pre>
+      </div>
+    </section>
+
+    <!-- ================= 版本 ================= -->
+    <section class="pane" id="pane-versions">
+      <div class="card">
+        <div class="card-head">
+          <span class="card-title">历史版本</span>
+          <button class="btn link" id="btn-reload-versions">刷新</button>
+        </div>
+        <p class="hint">官方下架旧版后，仍可在这里下载。自动分片下载、断点续传、SHA256 校验。</p>
+        <div id="ver-list" class="verlist2"><div class="hint">加载中…</div></div>
+      </div>
+
+      <div class="card hidden" id="dl-card">
+        <div class="card-head"><span class="card-title" id="dl-title">下载中</span><span class="pill" id="dl-pct">0%</span></div>
+        <div class="bar"><div class="bar-fill" id="dl-bar"></div></div>
+        <p class="hint" id="dl-msg">准备中…</p>
+        <div class="row2">
+          <button class="btn ghost" id="btn-dl-cancel">取消</button>
+          <button class="btn" id="btn-dl-open">打开文件夹</button>
+        </div>
       </div>
     </section>
 

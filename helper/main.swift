@@ -1,6 +1,7 @@
 // Muyu 助手 —— 可视化面板（magpie 风格）
 import Cocoa
 import WebKit
+import CryptoKit
 
 let APP = "/Applications/Muyu.app"
 let OUT = APP + "/Contents/Resources/app.asar.unpacked/out"
@@ -10,7 +11,7 @@ let MUYU_DIR = (("~/.muyu") as NSString).expandingTildeInPath
 let CONFIG = MUYU_DIR + "/translation-provider.json"
 let LOG = MUYU_DIR + "/provider.log"
 let REPO = "lancemorii-git/muyu-plus"
-let SELF_VERSION = "1.2"
+let SELF_VERSION = "1.3"
 let SUPPORTED = ["2.0.1", "2.0.3"]
 
 func sh(_ args: [String]) -> (Int32, String) {
@@ -214,6 +215,9 @@ final class Helper: NSObject, NSApplicationDelegate, WKScriptMessageHandler, WKN
         case "restart": restartMuyu()
         case "saveConfig": saveConfig(body)
         case "test": testTranslation()
+        case "listVersions": fetchVersions()
+        case "downloadVersion": if let v = body["version"] as? String { downloadVersion(v) }
+        case "cancelDownload": downloadCancelled = true
         case "checkUpdate": checkUpdate()
         case "installUpdate": installUpdate()
         case "openUrl": if let u = body["url"] as? String, let url = URL(string: u) { NSWorkspace.shared.open(url) }
@@ -348,6 +352,165 @@ final class Helper: NSObject, NSApplicationDelegate, WKScriptMessageHandler, WKN
         }
     }
 
+    // ---------- 历史版本 ----------
+    func fetchVersions() {
+        DispatchQueue.global().async {
+            let url = URL(string: "https://gitee.com/lancemorii-git/muyu-plus/raw/master/versions.json")!
+            var req = URLRequest(url: url); req.timeoutInterval = 20
+            let sem = DispatchSemaphore(value: 0)
+            var list: [[String: Any]] = []
+            URLSession.shared.dataTask(with: req) { data, _, _ in
+                if let d = data,
+                   let j = try? JSONSerialization.jsonObject(with: d) as? [String: Any],
+                   let vs = j["versions"] as? [[String: Any]] {
+                    list = vs
+                }
+                sem.signal()
+            }.resume()
+            _ = sem.wait(timeout: .now() + 25)
+            DispatchQueue.main.async {
+                self.versions = list
+                if let data = try? JSONSerialization.data(withJSONObject: list),
+                   let json = String(data: data, encoding: .utf8) {
+                    self.js("window.__onVersions(\(json))")
+                }
+            }
+        }
+    }
+
+    func suffix(_ i: Int) -> String {
+        let a = Character(UnicodeScalar(97 + i / 26)!)
+        let b = Character(UnicodeScalar(97 + i % 26)!)
+        return "\(a)\(b)"
+    }
+
+    func downloadDir(_ version: String) -> String {
+        let base = FileManager.default.homeDirectoryForCurrentUser.path + "/Library/Caches/MuyuHelper/downloads/\(version)"
+        try? FileManager.default.createDirectory(atPath: base, withIntermediateDirectories: true)
+        return base
+    }
+
+    func downloadVersion(_ version: String) {
+        guard !downloading else { return }
+        guard let info = versions.first(where: { ($0["version"] as? String) == version }) else {
+            js("window.__onResult(\(json(["id": "download", "ok": false, "message": "找不到版本信息"])))")
+            return
+        }
+        downloading = true
+        downloadCancelled = false
+
+        DispatchQueue.global().async {
+            let file = info["file"] as? String ?? "Muyu.dmg"
+            let tag = info["tag"] as? String ?? "muyu-v\(version)"
+            let parts = info["parts"] as? Int ?? 1
+            let partSize = info["part_size"] as? Int ?? 40 * 1024 * 1024
+            let totalSize = info["size"] as? Int ?? 0
+            let expectSha = info["sha256"] as? String ?? ""
+            let dir = self.downloadDir(version)
+
+            func report(_ idx: Int, _ msg: String, _ pct: Double) {
+                let payload: [String: Any] = ["version": version, "part": idx, "total": parts, "message": msg, "percent": pct]
+                if let d = try? JSONSerialization.data(withJSONObject: payload), let j = String(data: d, encoding: .utf8) {
+                    DispatchQueue.main.async { self.js("window.__onProgress(\(j))") }
+                }
+            }
+
+            // 1) 逐片下载（已完成的跳过 = 断点续传）
+            for i in 0..<parts {
+                if self.downloadCancelled { break }
+                let name = "\(file).part-\(self.suffix(i))"
+                let path = dir + "/" + name
+                let expected = (i == parts - 1) ? max(0, totalSize - partSize * (parts - 1)) : partSize
+
+                if let attrs = try? FileManager.default.attributesOfItem(atPath: path),
+                   let sz = attrs[.size] as? Int, sz == expected {
+                    report(i, "第 \(i+1)/\(parts) 片已存在，跳过", Double(i+1)/Double(parts) * 0.9)
+                    continue
+                }
+
+                let urlStr = "https://gitee.com/lancemorii-git/muyu-plus/releases/download/\(tag)/\(name)"
+                guard let url = URL(string: urlStr) else { continue }
+                var ok = false
+                for attempt in 1...6 {
+                    if self.downloadCancelled { break }
+                    report(i, "下载第 \(i+1)/\(parts) 片（第 \(attempt) 次尝试）", Double(i)/Double(parts) * 0.9)
+                    var req = URLRequest(url: url); req.timeoutInterval = 300
+                    let sem = DispatchSemaphore(value: 0)
+                    var data: Data?
+                    URLSession.shared.dataTask(with: req) { d, resp, _ in
+                        if let http = resp as? HTTPURLResponse, http.statusCode == 200 { data = d }
+                        sem.signal()
+                    }.resume()
+                    _ = sem.wait(timeout: .now() + 320)
+                    if let d = data, d.count == expected {
+                        try? d.write(to: URL(fileURLWithPath: path))
+                        ok = true
+                        break
+                    }
+                    Thread.sleep(forTimeInterval: min(2.0 * Double(attempt), 15))
+                }
+                if !ok {
+                    DispatchQueue.main.async {
+                        self.downloading = false
+                        self.js("window.__onResult(\(self.json(["id": "download", "ok": false, "message": "第 \(i+1) 片下载失败，可点重试继续（已下载的片不会重下）"])))")
+                    }
+                    return
+                }
+                report(i, "第 \(i+1)/\(parts) 片完成", Double(i+1)/Double(parts) * 0.9)
+            }
+
+            if self.downloadCancelled {
+                DispatchQueue.main.async {
+                    self.downloading = false
+                    self.js("window.__onResult(\(self.json(["id": "download", "ok": false, "message": "已取消，下次可继续"])))")
+                }
+                return
+            }
+
+            // 2) 合并 + 校验
+            report(parts, "正在合并…", 0.93)
+            let outPath = dir + "/" + file
+            FileManager.default.createFile(atPath: outPath, contents: nil)
+            guard let out = FileHandle(forWritingAtPath: outPath) else { return }
+            var hasher = SHA256()
+            for i in 0..<parts {
+                let partPath = dir + "/" + file + ".part-\(self.suffix(i))"
+                guard let fh = FileHandle(forReadingAtPath: partPath) else { continue }
+                while true {
+                    let chunk = fh.readData(ofLength: 1 << 20)
+                    if chunk.isEmpty { break }
+                    out.write(chunk)
+                    hasher.update(data: chunk)
+                }
+                try? fh.close()
+            }
+            try? out.close()
+
+            let digest = hasher.finalize().map { String(format: "%02x", $0) }.joined()
+            report(parts, "校验中…", 0.97)
+            guard digest == expectSha else {
+                DispatchQueue.main.async {
+                    self.downloading = false
+                    self.js("window.__onResult(\(self.json(["id": "download", "ok": false, "message": "SHA256 校验失败\n期望 \(expectSha)\n实际 \(digest)\n请删除缓存后重试"])))")
+                }
+                return
+            }
+
+            // 3) 移到 Downloads
+            let downloads = FileManager.default.homeDirectoryForCurrentUser.path + "/Downloads"
+            let finalPath = downloads + "/" + file
+            try? FileManager.default.removeItem(atPath: finalPath)
+            try? FileManager.default.moveItem(atPath: outPath, toPath: finalPath)
+            try? FileManager.default.removeItem(atPath: dir)
+
+            DispatchQueue.main.async {
+                self.downloading = false
+                self.js("window.__onResult(\(self.json(["id": "download", "ok": true, "message": "已下载并校验通过\n\(finalPath)", "path": finalPath])))")
+                NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: finalPath)])
+            }
+        }
+    }
+
     // ---------- 更新 ----------
     func checkUpdate() {
         DispatchQueue.global().async {
@@ -388,6 +551,9 @@ final class Helper: NSObject, NSApplicationDelegate, WKScriptMessageHandler, WKN
     }
 
     var pendingZip: String?
+    var versions: [[String: Any]] = []
+    var downloading = false
+    var downloadCancelled = false
 
     func installUpdate() {
         guard let dl = pendingZip, let url = URL(string: dl) else { return }

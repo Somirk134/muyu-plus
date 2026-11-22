@@ -15,6 +15,19 @@ window.__onState = (s) => {
   $('foot-time').textContent = '更新于 ' + new Date().toLocaleTimeString('zh-CN', { hour12: false });
 };
 
+window.__onVersions = (list) => {
+  versionsData = list || [];
+  renderVersions();
+};
+
+window.__onProgress = (p) => {
+  $('dl-card').classList.remove('hidden');
+  $('dl-title').textContent = `Muyu ${p.version} 下载中`;
+  $('dl-pct').textContent = Math.round((p.percent || 0) * 100) + '%';
+  $('dl-bar').style.width = ((p.percent || 0) * 100) + '%';
+  $('dl-msg').textContent = p.message || '';
+};
+
 window.__onResult = (r) => {
   const { id, ok, message } = r;
   if (id === 'test') {
@@ -35,12 +48,23 @@ window.__onResult = (r) => {
     $('update-title').textContent = ok ? '更新完成' : '更新失败';
     $('update-body').textContent = message || '';
   }
+  if (id === 'download') {
+    $('dl-card').classList.remove('hidden');
+    $('dl-pct').textContent = ok ? '100%' : '—';
+    $('dl-bar').style.width = ok ? '100%' : '0%';
+    $('dl-msg').textContent = message || '';
+    $('dl-title').textContent = ok ? '下载完成' : '下载中断';
+    if (ok && r.path) lastDownload = r.path;
+  }
   if (r.toast) toast(r.toast, ok);
 };
 
 // ---------------- render ----------------
 
 const PATCH_NAMES = ['kW', 'Pro', 'AW', '徽章', 'send', '翻译'];
+
+let versionsData = [];
+let lastDownload = null;
 
 function render(s) {
   // header
@@ -108,6 +132,46 @@ function render(s) {
   $('verlist').innerHTML = s.muyu.supported
     .map((v) => `<li class="${v === s.muyu.version ? 'ok' : ''}"><span>Muyu ${v}</span><b>${v === s.muyu.version ? '当前版本' : '已验证'}</b></li>`)
     .join('');
+}
+
+function fmtSize(bytes) {
+  if (!bytes) return '—';
+  const mb = bytes / 1024 / 1024;
+  return mb >= 1024 ? (mb / 1024).toFixed(2) + ' GB' : mb.toFixed(1) + ' MB';
+}
+
+function renderVersions() {
+  const box = $('ver-list');
+  if (!versionsData.length) {
+    box.innerHTML = '<div class="hint">暂无归档版本（检查网络后点刷新）</div>';
+    return;
+  }
+  box.innerHTML = versionsData
+    .map((v) => {
+      const size = fmtSize(v.size);
+      const parts = v.parts || 1;
+      return `<div class="veritem">
+        <div class="v-main">
+          <div class="v-ver">Muyu ${v.version} <span style="color:var(--dim);font-weight:400">· ${v.arch || 'arm64'}</span></div>
+          <div class="v-meta">${v.date || ''} · ${size} · ${parts} 个分片${v.notes ? ' · ' + v.notes : ''}</div>
+        </div>
+        <div class="v-actions">
+          <button class="btn primary small" data-dl="${v.version}">下载</button>
+        </div>
+      </div>`;
+    })
+    .join('');
+
+  for (const b of box.querySelectorAll('[data-dl]')) {
+    b.onclick = () => {
+      $('dl-card').classList.remove('hidden');
+      $('dl-title').textContent = `Muyu ${b.dataset.dl} 下载中`;
+      $('dl-pct').textContent = '0%';
+      $('dl-bar').style.width = '0%';
+      $('dl-msg').textContent = '准备中…';
+      call('downloadVersion', { version: b.dataset.dl });
+    };
+  }
 }
 
 function setMode(m) {
@@ -179,6 +243,12 @@ document.addEventListener('DOMContentLoaded', () => {
   $('btn-test').onclick = () => call('test');
   $('btn-log').onclick = () => call('openLog');
 
+  $('btn-reload-versions').onclick = () => {
+    $('ver-list').innerHTML = '<div class="hint">加载中…</div>';
+    call('listVersions');
+  };
+  $('btn-dl-cancel').onclick = () => { call('cancelDownload'); $('dl-msg').textContent = '正在取消…'; };
+  $('btn-dl-open').onclick = () => { if (lastDownload) call('openUrl', { url: 'file://' + lastDownload }); };
   $('btn-check-update').onclick = () => call('checkUpdate');
   $('btn-install').onclick = () => call('installUpdate');
   $('btn-open-repo').onclick = () => call('openUrl', { url: 'https://gitee.com/lancemorii-git/muyu-plus' });
@@ -186,4 +256,5 @@ document.addEventListener('DOMContentLoaded', () => {
   $('btn-quit').onclick = () => call('quit');
 
   call('init');
+  call('listVersions');
 });
