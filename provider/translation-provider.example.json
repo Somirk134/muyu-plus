@@ -1,0 +1,11 @@
+{
+  "enabled": true,
+  "mode": "auto",
+  "baseUrl": "https://api.deepseek.com/v1",
+  "apiKey": "sk-REPLACE_ME",
+  "model": "deepseek-chat",
+  "temperature": 0.2,
+  "stream": true,
+  "timeoutMs": 120000,
+  "extraHeaders": {}
+}

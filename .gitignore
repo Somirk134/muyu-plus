@@ -1,0 +1,6 @@
+dist/*.app
+dist/*.dmg
+helper/MuyuHelper
+backup/
+__pycache__/
+.DS_Store

@@ -1,0 +1,147 @@
+# muyu-plus
+
+Muyu（macOS）本地增强工具：**Pro 解锁 + 翻译接管 + 一键修复**，带菜单栏 App。
+
+> 适配 Muyu **2.0.3**（同时兼容 2.0.1）。按内容特征定位文件、按正则匹配锚点，
+> Muyu 小版本更新后点一次「一键修复」即可，不用改代码。
+
+---
+
+## 它做什么
+
+| 功能 | 说明 |
+|---|---|
+| **Pro 解锁** | 把渲染层的 4 处门禁判定改为恒真：账号可用判定、Pro 判定、入口守卫、侧栏徽章 |
+| **翻译接管** | 拦截 `/api/v1/translations`，可改走任意 OpenAI 兼容接口 |
+| **通道策略** | `auto`：官方 Pro 有效时优先官方，失效/失败自动回落本地；也可强制官方或本地 |
+| **一键修复** | 菜单栏点一下：打补丁 + 重启 Muyu |
+| **一键恢复** | 撤销所有补丁，还原官方原版 |
+| **更新自检** | 菜单栏图标：`沐` = 已修复，`沐!` = 补丁失效（Muyu 刚更新） |
+
+**不碰**：`app.asar` 本体（改的都是 `app.asar.unpacked` 下的文件，不触发 `ElectronAsarIntegrity` 校验，也不需要重新签名）。
+
+---
+
+## 快速开始
+
+### 方式一：下载 App（推荐）
+
+1. 到 [Releases](../../releases) 下载 `MuyuHelper-<版本>.zip`
+2. 解压，把 `Muyu 助手.app` 拖到 `/Applications`
+3. 双击打开 → 菜单栏出现「沐」
+4. 右键（或左键）点「沐」→ **一键修复**
+
+> 首次打开若提示"无法验证开发者"：右键 App → 打开 → 仍要打开。
+> 因为 App 是本地 ad-hoc 签名，没有 Apple 公证。
+
+### 方式二：从源码构建
+
+```bash
+git clone https://gitee.com/lancemorii-git/muyu-plus.git
+cd muyu-plus
+./helper/build.sh              # 生成 dist/Muyu 助手.app
+open "dist/Muyu 助手.app"
+```
+
+### 方式三：只用脚本
+
+```bash
+python3 patch.py            # 打补丁（之后手动重启 Muyu）
+python3 patch.py --check    # 只检查状态
+python3 patch.py --revert   # 回滚
+```
+
+---
+
+## 翻译配置
+
+配置文件：`~/.muyu/translation-provider.json`
+
+```json
+{
+  "enabled": true,
+  "mode": "auto",
+  "baseUrl": "https://api.deepseek.com/v1",
+  "apiKey": "sk-你的key",
+  "model": "deepseek-chat",
+  "temperature": 0.2,
+  "stream": true
+}
+```
+
+| `mode` | 行为 |
+|---|---|
+| `auto` | 官方 Pro 有效 → 先走官方；官方失败或 Pro 过期 → 自动用本地 |
+| `official` | 永远走官方 |
+| `local` | 永远走本地 |
+
+`baseUrl` 会自动补 `/chat/completions`，填 `.../v1`、`.../v1/` 或完整地址都行。
+
+支持任何 OpenAI 兼容服务：OpenAI、DeepSeek、Kimi、智谱、Gemini(OpenAI 兼容)、
+Ollama、LM Studio、各类中转站。
+
+日志：`~/.muyu/provider.log`（每次调用都有记录，便于排查）
+
+---
+
+## 目录结构
+
+```
+muyu-plus/
+├── patch.py                     # 核心补丁脚本（版本自适应）
+├── provider/
+│   ├── translation-provider.js  # 翻译网关实现
+│   └── translation-provider.example.json
+├── helper/
+│   ├── main.swift               # 菜单栏 App 源码
+│   ├── Info.plist
+│   └── build.sh                 # 构建脚本
+├── scripts/
+│   └── 一键修复.command          # 双击即可的兜底脚本
+├── dist/                        # 构建产物（Release 附件）
+└── docs/COMPAT.md               # 版本适配说明
+```
+
+---
+
+## 原理
+
+Muyu 是 Electron 应用（Orca 的换皮版），发布产物是打包后的 JS。本工具只改
+`Contents/Resources/app.asar.unpacked/out/` 下的三个文件：
+
+| 文件 | 改动 |
+|---|---|
+| `renderer/assets/store-*.js` | `kW` / `xze` / `AW` 三个门禁函数 → 恒真 |
+| `renderer/assets/App-*.js` | 侧栏徽章文案 → 恒显「Muyu Pro」 |
+| `main/chunks/browser-identity-mode-store-*.js` | `send()` 拦截 `/api/v1/translations` |
+
+因为都在 `app.asar.unpacked` 里，不在 `ElectronAsarIntegrity` 摘要范围内，所以：
+**不需要改 asar、不需要重签名、签名校验依然通过。**
+
+详见 [docs/COMPAT.md](docs/COMPAT.md)。
+
+---
+
+## 常见问题
+
+**Muyu 更新后补丁失效？**
+菜单栏图标会变成 `沐!`，点「一键修复」即可。
+
+**提示"锚点未命中"？**
+Muyu 大版本重构了这几处代码，需要更新 `patch.py` 里的正则。脚本会明确列出
+`需要处理: xxx`，不会乱改文件。
+
+**翻译还是走官方？**
+检查 `mode`。`auto` 下如果账号 Pro 还有效，会优先用官方——这是设计如此。
+想强制用本地，改成 `"mode": "local"`。
+
+**翻译报网络错误？**
+Muyu 自己有个本地代理（网络监控功能，端口随机），会劫持所有出网请求。
+本工具的 provider 用 `node:https` + 显式 `agent` + `family: 4` 绕开它，不修改任何全局配置。
+
+---
+
+## 免责声明
+
+本项目仅用于**本机学习与研究**，修改的是你自己设备上已安装软件的本地文件。
+请支持原作者。Muyu 版权归 pansent 所有，Orca 版权归 Lovecast Inc.（MIT）所有。
