@@ -26,7 +26,7 @@ Muyu（macOS）本地增强工具：**Pro 解锁 + 翻译接管 + 一键修复**
 
 ### 方式一：下载 App（推荐）
 
-1. 到 [Releases](../../releases) 下载 `MuyuHelper-<版本>.zip`
+1. 到 [Releases](https://gitee.com/lancemorii-git/muyu-plus/releases) 下载 `MuyuHelper-<版本>.zip`
 2. 解压，把 `Muyu 助手.app` 拖到 `/Applications`
 3. 双击打开 → 菜单栏出现「沐」
 4. 右键（或左键）点「沐」→ **一键修复**
