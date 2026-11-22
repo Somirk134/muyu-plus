@@ -1,0 +1,21 @@
+{
+  "schema": 1,
+  "updated": "2026-11-22",
+  "repo": "https://gitee.com/lancemorii-git/muyu-plus",
+  "note": "Muyu 官方安装包归档。每个版本一个 Release，标签格式 muyu-v<版本>。",
+  "versions": [
+    {
+      "version": "2.0.3",
+      "arch": "arm64",
+      "date": "2026-11-21",
+      "file": "Muyu_2.0.3_arm64.dmg",
+      "size": 254973262,
+      "sha256": "e43fc9eea637679879765fbe9a3dd3576fc005d0e4c0132f581ba54ba85b464b",
+      "parts": 7,
+      "part_size": 41943040,
+      "tag": "muyu-v2.0.3",
+      "release": "https://gitee.com/lancemorii-git/muyu-plus/releases/tag/muyu-v2.0.3",
+      "notes": "第一个归档版本"
+    }
+  ]
+}

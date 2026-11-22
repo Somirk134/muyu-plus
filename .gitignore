@@ -4,3 +4,8 @@ helper/MuyuHelper
 backup/
 __pycache__/
 .DS_Store
+
+# 归档的安装包不进 git（体积大，走 Release 附件）
+archive/*.dmg
+archive/*.part-*
+archive/*.zip

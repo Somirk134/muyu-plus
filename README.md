@@ -88,6 +88,21 @@ Ollama、LM Studio、各类中转站。
 
 ---
 
+## 历史版本归档
+
+Muyu 更新后旧版安装包会从官方服务器消失。本仓库把每个版本存进 Releases：
+
+- 一个版本一个 Release，标签 `muyu-v<版本>`
+- 安装包按 40MB 分片（Gitee 大文件直传容易断），配 `scripts/reassemble.command` 合并校验
+- `versions.json` 是所有版本的清单（版本号 / 大小 / SHA256 / 下载链接）
+
+详见 [docs/ARCHIVE.md](docs/ARCHIVE.md)。
+
+```bash
+# 归档新版
+GITEE_TOKEN=xxx ./scripts/archive-muyu.sh ~/Downloads/Muyu_2.0.4_arm64.dmg 2.0.4 "说明"
+```
+
 ## 目录结构
 
 ```
@@ -103,6 +118,8 @@ muyu-plus/
 ├── scripts/
 │   └── 一键修复.command          # 双击即可的兜底脚本
 ├── dist/                        # 构建产物（Release 附件）
+├── archive/                     # 历史版本分片与合并脚本
+├── versions.json                # 版本清单
 └── docs/COMPAT.md               # 版本适配说明
 ```
 

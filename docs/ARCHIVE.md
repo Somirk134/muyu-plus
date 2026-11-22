@@ -1,0 +1,73 @@
+# 历史版本归档方案
+
+Muyu 官方只保留最新版安装包，旧版一旦更新就从服务器消失。
+本仓库负责把每个版本**保存下来**，方便随时回退。
+
+## 设计
+
+```
+Gitee Releases
+├── muyu-v2.0.3      ← Muyu 2.0.3 安装包（3 个分片）
+├── muyu-v2.0.4      ← 以后的版本
+└── ...
++ versions.json      ← 所有版本的清单（版本号/大小/SHA256/下载链接）
+```
+
+**为什么一个版本一个 Release**
+- Release 有独立标签页，链接稳定，可以长期引用
+- 附件不受仓库 500MB 限制
+- 每个版本的说明、校验值单独存放，不会互相覆盖
+
+**为什么要分片**
+Gitee 单次上传大文件很容易在 80MB 左右断连（实测 243MB 直传必然失败）。
+按 **40MB** 切片、每片带重试上传，成功率稳定。
+用户下载全部分片后运行 `scripts/reassemble.command` 合并即可。
+
+## 清单格式（versions.json）
+
+```json
+{
+  "schema": 1,
+  "versions": [
+    {
+      "version": "2.0.3",
+      "arch": "arm64",
+      "date": "2026-11-21",
+      "file": "Muyu_2.0.3_arm64.dmg",
+      "size": 254973262,
+      "sha256": "e43fc9ee…",
+      "parts": 3,
+      "part_size": 41943040,
+      "tag": "muyu-v2.0.3",
+      "release": "https://gitee.com/…/releases/tag/muyu-v2.0.3"
+    }
+  ]
+}
+```
+
+## 新增一个版本
+
+```bash
+GITEE_TOKEN=xxx ./scripts/archive-muyu.sh \
+  ~/Downloads/Muyu_2.0.4_arm64.dmg 2.0.4 "修复翻译卡顿"
+```
+
+脚本会自动：算哈希 → 分片 → 建 Release → 上传 → 更新 versions.json → 提交。
+
+## 用户怎么用
+
+1. 打开对应版本的 Release 页
+2. 下载全部 `Muyu_x.y.z_arm64.dmg.part-aa` / `-ab` / `-ac`
+3. 全部放进 `~/Downloads`
+4. 双击 `scripts/reassemble.command`（或手动 `cat` 合并）
+5. 脚本会校验 SHA256，通过后自动打开 DMG
+
+## 找旧版本
+
+`versions.json` 是权威清单，按版本号倒序排列。
+也可以在 Releases 页按标签筛选（`muyu-v` 前缀）。
+
+## 从哪一版开始
+
+**2.0.3** 是第一个归档版本（2026-11-22 归档）。
+之前的历史版本（2.0.1 等）官方已下架，本仓库无法补齐。
