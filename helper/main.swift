@@ -10,7 +10,7 @@ let MUYU_DIR = (("~/.muyu") as NSString).expandingTildeInPath
 let CONFIG = MUYU_DIR + "/translation-provider.json"
 let LOG = MUYU_DIR + "/provider.log"
 let REPO = "lancemorii-git/muyu-plus"
-let SELF_VERSION = "1.1"
+let SELF_VERSION = "1.2"
 let SUPPORTED = ["2.0.1", "2.0.3"]
 
 func sh(_ args: [String]) -> (Int32, String) {
@@ -121,15 +121,20 @@ func accountInfo() -> [String: Any] {
 }
 
 final class Helper: NSObject, NSApplicationDelegate, WKScriptMessageHandler, WKNavigationDelegate {
-    var window: NSWindow!
+    var popover: NSPopover!
     var web: WKWebView!
     var statusItem: NSStatusItem!
+    var outsideMonitor: Any?
 
     func applicationDidFinishLaunching(_ note: Notification) {
         NSApp.setActivationPolicy(.accessory)
         buildMenuBar()
-        buildWindow()
-        showWindow()
+        buildPopover()
+
+        // 调试：MUYU_SHOW_PANEL=1 时启动即展开面板
+        if ProcessInfo.processInfo.environment["MUYU_SHOW_PANEL"] == "1" {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { self.showPopover() }
+        }
     }
 
     // ---------- 菜单栏 ----------
@@ -144,23 +149,12 @@ final class Helper: NSObject, NSApplicationDelegate, WKScriptMessageHandler, WKN
     }
 
     @objc func toggleWindow() {
-        if window.isVisible { window.orderOut(nil) } else { showWindow() }
+        if popover.isShown { closePopover() } else { showPopover() }
     }
 
-    // ---------- 窗口 ----------
-    func buildWindow() {
-        let rect = NSRect(x: 0, y: 0, width: 430, height: 660)
-        window = NSWindow(contentRect: rect,
-                          styleMask: [.titled, .closable, .miniaturizable, .fullSizeContentView],
-                          backing: .buffered, defer: false)
-        window.titlebarAppearsTransparent = true
-        window.titleVisibility = .hidden
-        window.isMovableByWindowBackground = true
-        window.backgroundColor = .clear
-        window.isOpaque = false
-        window.level = .floating
-        window.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
-        window.title = "Muyu 助手"
+    // ---------- 弹出面板 ----------
+    func buildPopover() {
+        let rect = NSRect(x: 0, y: 0, width: 430, height: 640)
 
         let cfg = WKWebViewConfiguration()
         cfg.preferences.setValue(true, forKey: "developerExtrasEnabled")
@@ -172,26 +166,42 @@ final class Helper: NSObject, NSApplicationDelegate, WKScriptMessageHandler, WKN
 
         let container = NSView(frame: rect)
         container.wantsLayer = true
-        container.layer?.cornerRadius = 18
+        container.layer?.cornerRadius = 14
         container.layer?.masksToBounds = true
         container.addSubview(web)
-        window.contentView = container
 
-        if let res = Bundle.main.resourcePath,
-           let url = URL(string: "file://" + res + "/ui/index.html") {
+        let vc = NSViewController()
+        vc.view = container
+
+        popover = NSPopover()
+        popover.contentViewController = vc
+        popover.contentSize = NSSize(width: 430, height: 640)
+        popover.behavior = .applicationDefined   // 不因点输入框而收起
+        popover.animates = true
+
+        if let res = Bundle.main.resourcePath {
+            let url = URL(fileURLWithPath: res + "/ui/index.html")
             web.loadFileURL(url, allowingReadAccessTo: URL(fileURLWithPath: res))
         }
-
-        NotificationCenter.default.addObserver(self, selector: #selector(winClosed), name: NSWindow.willCloseNotification, object: window)
     }
 
-    @objc func winClosed() { /* 可保留 */ }
-
-    func showWindow() {
-        window.center()
-        window.makeKeyAndOrderFront(nil)
+    func showPopover() {
+        guard let button = statusItem.button else { return }
         NSApp.activate(ignoringOtherApps: true)
+        popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
+        popover.contentViewController?.view.window?.makeKey()
+        if let w = web.window { w.makeFirstResponder(web) }
+        if outsideMonitor == nil {
+            outsideMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] _ in
+                self?.closePopover()
+            }
+        }
         pushState()
+    }
+
+    func closePopover() {
+        if popover.isShown { popover.performClose(nil) }
+        if let m = outsideMonitor { NSEvent.removeMonitor(m); outsideMonitor = nil }
     }
 
     // ---------- JS 桥 ----------
