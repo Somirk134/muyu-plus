@@ -279,3 +279,13 @@ input:focus { border-color: rgba(76,141,255,.6); box-shadow: 0 0 0 3px rgba(76,1
 
 .bar { height: 6px; border-radius: 3px; background: rgba(255,255,255,.08); overflow: hidden; margin: 8px 0; }
 .bar-fill { height: 100%; width: 0; background: linear-gradient(90deg,#4c8dff,#5be3a4); transition: width .3s; border-radius: 3px; }
+
+
+/* ---------- 按钮说明 ---------- */
+.btn-col { display: flex; flex-direction: column; gap: 5px; }
+.btn-hint {
+  font-size: 10px;
+  line-height: 1.35;
+  color: var(--dim);
+  text-align: center;
+}

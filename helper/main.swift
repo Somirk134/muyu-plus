@@ -11,7 +11,7 @@ let MUYU_DIR = (("~/.muyu") as NSString).expandingTildeInPath
 let CONFIG = MUYU_DIR + "/translation-provider.json"
 let LOG = MUYU_DIR + "/provider.log"
 let REPO = "lancemorii-git/muyu-plus"
-let SELF_VERSION = "1.3"
+let SELF_VERSION = "1.4"
 let SUPPORTED = ["2.0.1", "2.0.3"]
 
 func sh(_ args: [String]) -> (Int32, String) {
