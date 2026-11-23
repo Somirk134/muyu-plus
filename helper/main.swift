@@ -11,7 +11,7 @@ let MUYU_DIR = (("~/.muyu") as NSString).expandingTildeInPath
 let CONFIG = MUYU_DIR + "/translation-provider.json"
 let LOG = MUYU_DIR + "/provider.log"
 let REPO = "lancemorii-git/muyu-plus"
-let SELF_VERSION = "1.5.1"
+let SELF_VERSION = "1.5.2"
 let SUPPORTED = ["2.0.1", "2.0.3", "2.0.4"]
 
 func muyuCompatible(_ version: String?) -> Bool {
@@ -21,6 +21,10 @@ func muyuCompatible(_ version: String?) -> Bool {
     if version.hasPrefix("2.0."),
        storeFile() != nil, appFile() != nil, chunkFile() != nil { return true }
     return false
+}
+
+func shellQuote(_ s: String) -> String {
+    "'" + s.replacingOccurrences(of: "'", with: "'\\''") + "'"
 }
 
 func sh(_ args: [String]) -> (Int32, String) {
@@ -568,9 +572,12 @@ final class Helper: NSObject, NSApplicationDelegate, WKScriptMessageHandler, WKN
         guard let dl = pendingZip, let url = URL(string: dl) else { return }
         js("window.__onResult(\(json(["id": "install", "ok": true, "message": "正在下载…"])))")
         DispatchQueue.global().async {
-            let tmp = NSTemporaryDirectory() + "muyu-update-\(Int(Date().timeIntervalSince1970))"
+            let stamp = Int(Date().timeIntervalSince1970)
+            let tmp = NSTemporaryDirectory() + "muyu-update-\(stamp)"
             try? FileManager.default.createDirectory(atPath: tmp, withIntermediateDirectories: true)
             let zipPath = tmp + "/update.zip"
+            let logPath = FileManager.default.homeDirectoryForCurrentUser
+                .appendingPathComponent("Library/Logs/MuyuHelper-update.log").path
 
             var req = URLRequest(url: url); req.timeoutInterval = 120
             let sem = DispatchSemaphore(value: 0)
@@ -592,28 +599,59 @@ final class Helper: NSObject, NSApplicationDelegate, WKScriptMessageHandler, WKN
                 return
             }
             let names = (try? FileManager.default.contentsOfDirectory(atPath: tmp + "/app")) ?? []
-            guard let appName = names.first(where: { $0.hasSuffix(".app") }) else { return }
+            guard let appName = names.first(where: { $0.hasSuffix(".app") }) else {
+                DispatchQueue.main.async {
+                    self.js("window.__onResult(\(self.json(["id": "install", "ok": false, "message": "安装包内未找到 .app"])))")
+                }
+                return
+            }
+
             let newApp = tmp + "/app/" + appName
             let target = Bundle.main.bundleURL.path
+            let qt = shellQuote
             let script = """
             #!/bin/bash
-            sleep 2
-            rm -rf "\(target)"
-            cp -R "\(newApp)" "\(target)"
-            open "\(target)"
-            rm -rf "\(tmp)"
+            set -euo pipefail
+            TARGET=\(qt(target))
+            NEWAPP=\(qt(newApp))
+            TMPDIR=\(qt(tmp))
+            LOG=\(qt(logPath))
+            {
+              echo "=== $(date) install start target=$TARGET ==="
+              for _ in $(seq 1 40); do
+                pgrep -f "Contents/MacOS/MuyuHelper" >/dev/null || break
+                sleep 0.25
+              done
+              sleep 1
+              rm -rf "$TARGET"
+              /usr/bin/ditto "$NEWAPP" "$TARGET"
+              /usr/bin/xattr -cr "$TARGET" 2>/dev/null || true
+              /usr/bin/open "$TARGET"
+              rm -rf "$TMPDIR"
+              echo "=== $(date) install done ==="
+            } >>"$LOG" 2>&1
             """
-            let scriptPath = tmp + "/install.sh"
-            try? script.write(toFile: scriptPath, atomically: true, encoding: .utf8)
+            let scriptPath = "/tmp/muyu-helper-install-\(stamp).sh"
+            do {
+                try script.write(toFile: scriptPath, atomically: true, encoding: .utf8)
+            } catch {
+                DispatchQueue.main.async {
+                    self.js("window.__onResult(\(self.json(["id": "install", "ok": false, "message": "写入安装脚本失败"])))")
+                }
+                return
+            }
             _ = sh(["/bin/chmod", "+x", scriptPath])
-            let p = Process()
-            p.executableURL = URL(fileURLWithPath: "/bin/bash")
-            p.arguments = [scriptPath]
-            try? p.run()
+            // 必须用 nohup 脱离父进程：否则主 App terminate 会连带杀掉安装脚本
+            let (code, out) = sh(["/bin/bash", "-c", "nohup /bin/bash \(shellQuote(scriptPath)) </dev/null >>\(shellQuote(logPath)) 2>&1 &"])
 
             DispatchQueue.main.async {
-                self.js("window.__onResult(\(self.json(["id": "install", "ok": true, "message": "更新完成，即将重启…"])))")
-                DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { NSApp.terminate(nil) }
+                let msg = code == 0
+                    ? "更新完成，即将重启…\n若未自动打开，请查看日志：\(logPath)"
+                    : "启动安装脚本失败：\(out)"
+                self.js("window.__onResult(\(self.json(["id": "install", "ok": code == 0, "message": msg])))")
+                if code == 0 {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { NSApp.terminate(nil) }
+                }
             }
         }
     }
