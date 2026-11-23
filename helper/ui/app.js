@@ -102,6 +102,7 @@ function render(s) {
   $('patch-row').innerHTML = s.patch.items
     .map((it, i) => `<div class="patch-dot ${it.ok ? 'on' : 'off'}" title="${it.id}">${PATCH_NAMES[i] || ''}</div>`)
     .join('');
+  if ($('auto-patch')) $('auto-patch').checked = s.autoPatch !== false;
 
   // account
   const acc = s.account;
@@ -250,6 +251,7 @@ document.addEventListener('DOMContentLoaded', () => {
   };
   $('btn-dl-cancel').onclick = () => { call('cancelDownload'); $('dl-msg').textContent = '正在取消…'; };
   $('btn-dl-open').onclick = () => { if (lastDownload) call('openUrl', { url: 'file://' + lastDownload }); };
+  $('auto-patch').onchange = () => call('setAutoPatch', { enabled: $('auto-patch').checked });
   $('btn-check-update').onclick = () => call('checkUpdate');
   $('btn-install').onclick = () => call('installUpdate');
   $('btn-open-repo').onclick = () => call('openUrl', { url: 'https://gitee.com/lancemorii-git/muyu-plus' });

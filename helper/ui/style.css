@@ -139,6 +139,17 @@ html, body {
 /* ---------- patch dots ---------- */
 
 .patch-row { display: grid; grid-template-columns: repeat(6, 1fr); gap: 6px; margin-bottom: 12px; }
+.check-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin: 0 0 12px;
+  font-size: 11px;
+  line-height: 1.45;
+  color: var(--muted);
+  cursor: pointer;
+}
+.check-row input { margin-top: 2px; accent-color: var(--accent); }
 .patch-dot {
   height: 34px; border-radius: 8px;
   background: rgba(255,255,255,.05);

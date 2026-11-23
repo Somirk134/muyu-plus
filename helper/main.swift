@@ -9,9 +9,10 @@ let ASSETS = OUT + "/renderer/assets"
 let CHUNKS = OUT + "/main/chunks"
 let MUYU_DIR = (("~/.muyu") as NSString).expandingTildeInPath
 let CONFIG = MUYU_DIR + "/translation-provider.json"
+let HELPER_CFG = MUYU_DIR + "/helper.json"
 let LOG = MUYU_DIR + "/provider.log"
 let REPO = "lancemorii-git/muyu-plus"
-let SELF_VERSION = "1.5.2"
+let SELF_VERSION = "1.6.0"
 let SUPPORTED = ["2.0.1", "2.0.3", "2.0.4"]
 
 func muyuCompatible(_ version: String?) -> Bool {
@@ -95,6 +96,29 @@ func isRunning() -> [Int] {
     return out.split(separator: "\n").compactMap { Int($0.trimmingCharacters(in: .whitespaces)) }
 }
 
+func readHelperCfg() -> [String: Any] {
+    var cfg = readJSON(HELPER_CFG)
+    if cfg["autoPatch"] == nil { cfg["autoPatch"] = true }
+    return cfg
+}
+
+func writeHelperCfg(_ patch: [String: Any]) {
+    var cfg = readJSON(HELPER_CFG)
+    for (k, v) in patch { cfg[k] = v }
+    try? FileManager.default.createDirectory(atPath: MUYU_DIR, withIntermediateDirectories: true)
+    if let d = try? JSONSerialization.data(withJSONObject: cfg, options: [.prettyPrinted, .sortedKeys]) {
+        try? d.write(to: URL(fileURLWithPath: HELPER_CFG))
+    }
+}
+
+func autoPatchEnabled() -> Bool {
+    readHelperCfg()["autoPatch"] as? Bool ?? true
+}
+
+func patchFullyApplied() -> Bool {
+    patchItems().allSatisfy { ($0["ok"] as? Bool) == true }
+}
+
 func patchItems() -> [[String: Any]] {
     let store = storeFile().map(readText) ?? ""
     let app = appFile().map(readText) ?? ""
@@ -139,16 +163,39 @@ final class Helper: NSObject, NSApplicationDelegate, WKScriptMessageHandler, WKN
     var web: WKWebView!
     var statusItem: NSStatusItem!
     var outsideMonitor: Any?
+    var applyInProgress = false
 
     func applicationDidFinishLaunching(_ note: Notification) {
         NSApp.setActivationPolicy(.accessory)
         buildMenuBar()
         buildPopover()
+        updateMenuBarBadge()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1) { self.ensureAutoPatch() }
 
         // 调试：MUYU_SHOW_PANEL=1 时启动即展开面板
         if ProcessInfo.processInfo.environment["MUYU_SHOW_PANEL"] == "1" {
             DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { self.showPopover() }
         }
+    }
+
+    func updateMenuBarBadge() {
+        let missing = FileManager.default.fileExists(atPath: APP) && !patchFullyApplied()
+        statusItem.button?.title = missing ? "沐!" : "沐"
+    }
+
+    func ensureTranslationProvider() {
+        let provided = MUYU_DIR + "/translation-provider.js"
+        if !FileManager.default.fileExists(atPath: provided),
+           let res = Bundle.main.resourcePath {
+            try? FileManager.default.createDirectory(atPath: MUYU_DIR, withIntermediateDirectories: true)
+            try? FileManager.default.copyItem(atPath: res + "/translation-provider.js", toPath: provided)
+        }
+    }
+
+    func ensureAutoPatch() {
+        guard autoPatchEnabled(), !applyInProgress, !patchFullyApplied() else { return }
+        guard FileManager.default.fileExists(atPath: APP) else { return }
+        applyPatch(auto: true)
     }
 
     // ---------- 菜单栏 ----------
@@ -210,6 +257,7 @@ final class Helper: NSObject, NSApplicationDelegate, WKScriptMessageHandler, WKN
                 self?.closePopover()
             }
         }
+        ensureAutoPatch()
         pushState()
     }
 
@@ -223,8 +271,10 @@ final class Helper: NSObject, NSApplicationDelegate, WKScriptMessageHandler, WKN
         guard let body = message.body as? [String: Any], let cmd = body["cmd"] as? String else { return }
         switch cmd {
         case "init", "refresh": pushState()
-        case "apply": applyPatch()
+        case "apply": applyPatch(auto: false)
         case "revert": revertPatch()
+        case "setAutoPatch":
+            if let on = body["enabled"] as? Bool { writeHelperCfg(["autoPatch": on]); pushState() }
         case "restart": restartMuyu()
         case "saveConfig": saveConfig(body)
         case "test": testTranslation()
@@ -270,6 +320,7 @@ final class Helper: NSObject, NSApplicationDelegate, WKScriptMessageHandler, WKN
                 "maskedKey": mask(cfg["apiKey"] as? String ?? ""),
             ],
             "logTail": logTail.isEmpty ? "（暂无调用记录）" : logTail,
+            "autoPatch": autoPatchEnabled(),
             "self": ["version": SELF_VERSION],
         ]
         if let data = try? JSONSerialization.data(withJSONObject: state),
@@ -288,23 +339,44 @@ final class Helper: NSObject, NSApplicationDelegate, WKScriptMessageHandler, WKN
         (Bundle.main.resourcePath ?? "") + "/" + n
     }
 
-    func applyPatch() {
+    func applyPatch(auto: Bool = false) {
+        guard !applyInProgress else { return }
+        applyInProgress = true
         DispatchQueue.global().async {
+            self.ensureTranslationProvider()
             let (code, out) = sh(["/usr/bin/python3", self.resource("patch.py")])
             DispatchQueue.main.async {
-                self.js("window.__onResult(\(self.json(["id": "apply", "ok": code == 0, "message": out, "toast": code == 0 ? "补丁已应用" : "修复失败"])))")
-                if code == 0 { self.restartMuyu(silent: true) }
+                self.applyInProgress = false
+                if code == 0 {
+                    writeHelperCfg(["autoPatch": true])
+                    if !auto {
+                        self.js("window.__onResult(\(self.json(["id": "apply", "ok": true, "message": out, "toast": "补丁已应用"])))")
+                    } else {
+                        self.js("window.__onResult(\(self.json(["id": "apply", "ok": true, "message": out, "toast": "已自动修复补丁", "auto": true])))")
+                    }
+                    self.restartMuyu(silent: true)
+                } else if !auto {
+                    self.js("window.__onResult(\(self.json(["id": "apply", "ok": false, "message": out, "toast": "修复失败"])))")
+                } else {
+                    self.js("window.__onResult(\(self.json(["id": "apply", "ok": false, "message": out, "toast": "自动修复失败，请手动点一键修复"])))")
+                }
+                self.updateMenuBarBadge()
                 self.pushState()
             }
         }
     }
 
     func revertPatch() {
+        guard !applyInProgress else { return }
+        applyInProgress = true
         DispatchQueue.global().async {
             let (code, out) = sh(["/usr/bin/python3", self.resource("patch.py"), "--revert"])
             DispatchQueue.main.async {
-                self.js("window.__onResult(\(self.json(["id": "revert", "ok": code == 0, "message": out, "toast": code == 0 ? "已还原官方" : "恢复失败"])))")
+                self.applyInProgress = false
+                if code == 0 { writeHelperCfg(["autoPatch": false]) }
+                self.js("window.__onResult(\(self.json(["id": "revert", "ok": code == 0, "message": out, "toast": code == 0 ? "已还原官方（已关闭自动修复）" : "恢复失败"])))")
                 if code == 0 { self.restartMuyu(silent: true) }
+                self.updateMenuBarBadge()
                 self.pushState()
             }
         }
