@@ -12,7 +12,7 @@ let CONFIG = MUYU_DIR + "/translation-provider.json"
 let HELPER_CFG = MUYU_DIR + "/helper.json"
 let LOG = MUYU_DIR + "/provider.log"
 let REPO = "lancemorii-git/muyu-plus"
-let SELF_VERSION = "1.6.1"
+let SELF_VERSION = "1.6.2"
 let SUPPORTED = ["2.0.1", "2.0.3", "2.0.4"]
 
 func muyuCompatible(_ version: String?) -> Bool {
