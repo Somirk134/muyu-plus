@@ -11,8 +11,17 @@ let MUYU_DIR = (("~/.muyu") as NSString).expandingTildeInPath
 let CONFIG = MUYU_DIR + "/translation-provider.json"
 let LOG = MUYU_DIR + "/provider.log"
 let REPO = "lancemorii-git/muyu-plus"
-let SELF_VERSION = "1.4"
-let SUPPORTED = ["2.0.1", "2.0.3"]
+let SELF_VERSION = "1.5"
+let SUPPORTED = ["2.0.1", "2.0.3", "2.0.4"]
+
+func muyuCompatible(_ version: String?) -> Bool {
+    guard let version = version, !version.isEmpty else { return false }
+    if SUPPORTED.contains(version) { return true }
+    // 2.0.x：锚点未改时，定位到三个目标文件即视为可用
+    if version.hasPrefix("2.0."),
+       storeFile() != nil, appFile() != nil, chunkFile() != nil { return true }
+    return false
+}
 
 func sh(_ args: [String]) -> (Int32, String) {
     let p = Process()
@@ -244,7 +253,7 @@ final class Helper: NSObject, NSApplicationDelegate, WKScriptMessageHandler, WKN
                 "running": !isRunning().isEmpty,
                 "pids": isRunning(),
                 "supported": SUPPORTED,
-                "compatible": v.map { SUPPORTED.contains($0) } ?? false,
+                "compatible": muyuCompatible(v),
             ],
             "patch": ["total": items.count, "items": items],
             "account": accountInfo(),

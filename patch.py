@@ -3,7 +3,7 @@
 """
 Muyu 修复脚本（Pro 解锁 + 翻译接管）
 - 按内容特征定位文件，不依赖 hash 文件名
-- 按正则匹配锚点，适配 2.0.x 系列
+- 按正则匹配锚点，适配 2.0.x 系列（已验证 2.0.1 / 2.0.3 / 2.0.4）
 用法: python3 patch.py [--revert] [--check]
 """
 import os, re, sys, shutil, hashlib, datetime
