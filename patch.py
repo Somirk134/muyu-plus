@@ -61,7 +61,9 @@ def patch_store(src, revert):
         m = re.search(r"function (\w+)\(e,t\)\{return!0"+re.escape(MARK_AW)+r"\}", src)
         if m:
             name = m.group(1)
-            src = src.replace(m.group(0), f"function {name}(e,t){{let n=e?.state===`signed-in`||e?.state===`offline`?e.account:null;return n?bze(n,t):!1}}")
+            pro = RE_PRO.search(src)
+            callee = pro.group(1) if pro else "xze"
+            src = src.replace(m.group(0), f"function {name}(e,t){{let n=e?.state===`signed-in`||e?.state===`offline`?e.account:null;return n?{callee}(n,t):!1}}")
             changed.append("入口守卫还原")
         return src, changed
 

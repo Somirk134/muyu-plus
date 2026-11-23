@@ -12,7 +12,7 @@ let CONFIG = MUYU_DIR + "/translation-provider.json"
 let HELPER_CFG = MUYU_DIR + "/helper.json"
 let LOG = MUYU_DIR + "/provider.log"
 let REPO = "lancemorii-git/muyu-plus"
-let SELF_VERSION = "1.6.0"
+let SELF_VERSION = "1.6.1"
 let SUPPORTED = ["2.0.1", "2.0.3", "2.0.4"]
 
 func muyuCompatible(_ version: String?) -> Bool {
@@ -77,7 +77,8 @@ func appFile() -> String? {
     guard let names = try? FileManager.default.contentsOfDirectory(atPath: ASSETS) else { return nil }
     for n in names where n.hasPrefix("App-") && n.hasSuffix(".js") {
         let p = ASSETS + "/" + n
-        if readText(p).contains("muyu.upgrade.notice") { return p }
+        let s = readText(p)
+        if s.contains("muyu.upgrade.notice") || s.contains("muyu.sidebarAccount.daysLeft") { return p }
     }
     return nil
 }
@@ -164,17 +165,41 @@ final class Helper: NSObject, NSApplicationDelegate, WKScriptMessageHandler, WKN
     var statusItem: NSStatusItem!
     var outsideMonitor: Any?
     var applyInProgress = false
+    var workspaceObs: NSObjectProtocol?
+    var pollTimer: Timer?
 
     func applicationDidFinishLaunching(_ note: Notification) {
         NSApp.setActivationPolicy(.accessory)
         buildMenuBar()
         buildPopover()
+        ensureTranslationProvider()
         updateMenuBarBadge()
+        watchMuyu()
         DispatchQueue.main.asyncAfter(deadline: .now() + 1) { self.ensureAutoPatch() }
 
         // 调试：MUYU_SHOW_PANEL=1 时启动即展开面板
         if ProcessInfo.processInfo.environment["MUYU_SHOW_PANEL"] == "1" {
             DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { self.showPopover() }
+        }
+    }
+
+    func watchMuyu() {
+        workspaceObs = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.didLaunchApplicationNotification,
+            object: nil, queue: .main
+        ) { [weak self] note in
+            let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
+            let path = app?.bundleURL?.path ?? ""
+            let bid = app?.bundleIdentifier ?? ""
+            guard path == APP || bid == "site.pansent.muyu" else { return }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2) {
+                self?.ensureAutoPatch()
+                self?.updateMenuBarBadge()
+            }
+        }
+        pollTimer = Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { [weak self] _ in
+            self?.updateMenuBarBadge()
+            self?.ensureAutoPatch()
         }
     }
 
@@ -184,12 +209,14 @@ final class Helper: NSObject, NSApplicationDelegate, WKScriptMessageHandler, WKN
     }
 
     func ensureTranslationProvider() {
-        let provided = MUYU_DIR + "/translation-provider.js"
-        if !FileManager.default.fileExists(atPath: provided),
-           let res = Bundle.main.resourcePath {
-            try? FileManager.default.createDirectory(atPath: MUYU_DIR, withIntermediateDirectories: true)
-            try? FileManager.default.copyItem(atPath: res + "/translation-provider.js", toPath: provided)
-        }
+        let dest = MUYU_DIR + "/translation-provider.js"
+        let src = resource("translation-provider.js")
+        try? FileManager.default.createDirectory(atPath: MUYU_DIR, withIntermediateDirectories: true)
+        let srcData = FileManager.default.contents(atPath: src)
+        let dstData = FileManager.default.contents(atPath: dest)
+        guard let srcData = srcData, srcData != dstData else { return }
+        try? FileManager.default.removeItem(atPath: dest)
+        try? FileManager.default.copyItem(atPath: src, toPath: dest)
     }
 
     func ensureAutoPatch() {
@@ -274,7 +301,11 @@ final class Helper: NSObject, NSApplicationDelegate, WKScriptMessageHandler, WKN
         case "apply": applyPatch(auto: false)
         case "revert": revertPatch()
         case "setAutoPatch":
-            if let on = body["enabled"] as? Bool { writeHelperCfg(["autoPatch": on]); pushState() }
+            if let on = body["enabled"] as? Bool {
+                writeHelperCfg(["autoPatch": on])
+                if on { ensureAutoPatch() }
+                pushState()
+            }
         case "restart": restartMuyu()
         case "saveConfig": saveConfig(body)
         case "test": testTranslation()
@@ -357,11 +388,13 @@ final class Helper: NSObject, NSApplicationDelegate, WKScriptMessageHandler, WKN
                     self.restartMuyu(silent: true)
                 } else if !auto {
                     self.js("window.__onResult(\(self.json(["id": "apply", "ok": false, "message": out, "toast": "修复失败"])))")
+                    self.updateMenuBarBadge()
+                    self.pushState()
                 } else {
                     self.js("window.__onResult(\(self.json(["id": "apply", "ok": false, "message": out, "toast": "自动修复失败，请手动点一键修复"])))")
+                    self.updateMenuBarBadge()
+                    self.pushState()
                 }
-                self.updateMenuBarBadge()
-                self.pushState()
             }
         }
     }
@@ -385,13 +418,18 @@ final class Helper: NSObject, NSApplicationDelegate, WKScriptMessageHandler, WKN
     func restartMuyu() { restartMuyu(silent: false) }
 
     func restartMuyu(silent: Bool) {
+        if Thread.isMainThread {
+            DispatchQueue.global().async { self.restartMuyu(silent: silent) }
+            return
+        }
         if !isRunning().isEmpty {
             _ = sh(["/usr/bin/osascript", "-e", "quit app \"Muyu\""])
             Thread.sleep(forTimeInterval: 3)
         }
         _ = sh(["/usr/bin/osascript", "-e", "tell application \"Finder\" to open POSIX file \"\(APP)\""])
-        if !silent {
-            DispatchQueue.main.asyncAfter(deadline: .now() + 1) { self.pushState() }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
+            self.updateMenuBarBadge()
+            self.pushState()
         }
     }
 
@@ -408,10 +446,7 @@ final class Helper: NSObject, NSApplicationDelegate, WKScriptMessageHandler, WKN
         if let d = try? JSONSerialization.data(withJSONObject: cfg, options: [.prettyPrinted, .sortedKeys]) {
             try? d.write(to: URL(fileURLWithPath: CONFIG))
         }
-        let provided = MUYU_DIR + "/translation-provider.js"
-        if !FileManager.default.fileExists(atPath: provided) {
-            try? FileManager.default.copyItem(atPath: resource("translation-provider.js"), toPath: provided)
-        }
+        ensureTranslationProvider()
         js("window.__onResult(\(json(["id": "save", "ok": true, "toast": "配置已保存"])))")
         pushState()
     }
@@ -599,17 +634,28 @@ final class Helper: NSObject, NSApplicationDelegate, WKScriptMessageHandler, WKN
     // ---------- 更新 ----------
     func checkUpdate() {
         DispatchQueue.global().async {
-            guard let url = URL(string: "https://gitee.com/api/v5/repos/\(REPO)/releases/latest") else { return }
+            guard let url = URL(string: "https://gitee.com/api/v5/repos/\(REPO)/releases?per_page=40") else { return }
             var req = URLRequest(url: url); req.timeoutInterval = 15
             let sem = DispatchSemaphore(value: 0)
-            var payload: [String: Any] = [:]
+            var list: [[String: Any]] = []
             URLSession.shared.dataTask(with: req) { data, _, _ in
-                if let d = data, let j = try? JSONSerialization.jsonObject(with: d) as? [String: Any] { payload = j }
+                if let d = data, let j = try? JSONSerialization.jsonObject(with: d) as? [[String: Any]] { list = j }
                 sem.signal()
             }.resume()
             _ = sem.wait(timeout: .now() + 20)
 
-            let tag = (payload["tag_name"] as? String ?? "").replacingOccurrences(of: "v", with: "")
+            // 只要助手 Release（v1.x），忽略 muyu-v2.0.x 归档
+            let helpers = list.filter {
+                let t = $0["tag_name"] as? String ?? ""
+                return t.range(of: #"^v\d"#, options: .regularExpression) != nil
+            }
+            let payload = helpers.max { a, b in
+                let ta = (a["tag_name"] as? String ?? "").trimmingCharacters(in: CharacterSet(charactersIn: "v"))
+                let tb = (b["tag_name"] as? String ?? "").trimmingCharacters(in: CharacterSet(charactersIn: "v"))
+                return ta.compare(tb, options: .numeric) == .orderedAscending
+            } ?? [:]
+
+            let tag = (payload["tag_name"] as? String ?? "").trimmingCharacters(in: CharacterSet(charactersIn: "v"))
             let body = payload["body"] as? String ?? ""
             let assets = payload["assets"] as? [[String: Any]] ?? []
             let zip = assets.first {
