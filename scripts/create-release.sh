@@ -5,11 +5,15 @@
 set -euo pipefail
 TOKEN="${GITEE_TOKEN:?请设置 GITEE_TOKEN 环境变量}"
 TAG="${1:-v1.0}"
+VER="${TAG#v}"
 OWNER="lancemorii-git"
 REPO="muyu-plus"
 API="https://gitee.com/api/v5/repos/$OWNER/$REPO"
+ZIP="dist/MuyuHelper-${VER}.zip"
 
-# 1) 创建 release
+[ -f "$ZIP" ] || { echo "找不到 $ZIP，请先 ./helper/build.sh 并打包"; exit 1; }
+
+# 1) 创建 release（tag 已存在则复用）
 echo "创建 Release $TAG ..."
 RESP=$(curl -s -X POST "$API/releases" \
   -d "access_token=$TOKEN" \
@@ -20,13 +24,14 @@ RESP=$(curl -s -X POST "$API/releases" \
 echo "$RESP" | head -c 400; echo
 
 ID=$(echo "$RESP" | python3 -c "import json,sys;print(json.load(sys.stdin).get('id',''))" 2>/dev/null || true)
-[ -z "$ID" ] && { echo "创建失败（可能 tag 已存在），跳过附件上传"; exit 1; }
+if [ -z "$ID" ]; then
+  ID=$(curl -s "$API/releases/tags/$TAG?access_token=$TOKEN" | python3 -c "import json,sys;print(json.load(sys.stdin).get('id',''))" 2>/dev/null || true)
+fi
+[ -z "$ID" ] && { echo "创建 Release 失败且找不到已有 $TAG"; exit 1; }
 
-# 2) 上传附件
-for f in dist/*.zip; do
-  echo "上传 $f ..."
-  curl -s -X POST "$API/releases/$ID/attach_files" \
-    -F "access_token=$TOKEN" \
-    -F "file=@$f" | head -c 300; echo
-done
+# 2) 上传对应该版本的 zip（不附带历史包）
+echo "上传 $ZIP ..."
+curl -s -X POST "$API/releases/$ID/attach_files" \
+  -F "access_token=$TOKEN" \
+  -F "file=@$ZIP" | head -c 300; echo
 echo "完成：https://gitee.com/$OWNER/$REPO/releases/tag/$TAG"

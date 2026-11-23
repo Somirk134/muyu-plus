@@ -69,6 +69,7 @@ let lastDownload = null;
 function render(s) {
   // header
   $('sub').textContent = s.muyu.running ? `运行中 · pid ${s.muyu.pids[0] || ''}` : 'Muyu 未运行';
+  if (s.self?.version) $('self-version').textContent = `v${s.self.version}`;
 
   // version alert
   const alert = $('ver-alert');

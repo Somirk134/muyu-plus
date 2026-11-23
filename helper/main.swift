@@ -11,7 +11,7 @@ let MUYU_DIR = (("~/.muyu") as NSString).expandingTildeInPath
 let CONFIG = MUYU_DIR + "/translation-provider.json"
 let LOG = MUYU_DIR + "/provider.log"
 let REPO = "lancemorii-git/muyu-plus"
-let SELF_VERSION = "1.5"
+let SELF_VERSION = "1.5.1"
 let SUPPORTED = ["2.0.1", "2.0.3", "2.0.4"]
 
 func muyuCompatible(_ version: String?) -> Bool {
