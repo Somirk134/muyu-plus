@@ -7,6 +7,17 @@
 | 2.0.1 | ✅ 已验证 | `bze` 为 Pro 判定函数名 |
 | 2.0.3 | ✅ 已验证 | `bze` 改名 `xze`，`AW` 调用随之变化 |
 | 2.0.5 | ✅ 已验证 | `kW`→`TW`、`xze`→`Tze`、`AW`→`EW`；脚本已改为完全不依赖函数名 |
+
+## 网络补丁（直连白名单）
+
+Muyu 把 `muyu.pansent.site` / `relay.muyu.pansent.site` 设为「永远直连」，配合 Clash 的 fake-ip
+会出现「请求发了但连不上」。补丁会清空这两个名单：
+
+- `out/main/chunks/browser-identity-mode-store-*.js`：`var Xx=[...]` → `var Xx=[]`
+- `out/shared/muyu/muyu-direct-hosts.js`：`MUYU_DIRECT_HOSTS = [...]` → `[]`
+
+效果：Muyu 自己的服务器流量也走用户已配好的代理（网络监控仍然全程工作）。
+`--revert` 会还原。
 | 2.0.4 | ✅ 已验证 | 锚点与 2.0.3 一致（`xze` / `AW`），仅构建 hash 变化 |
 | 其他 2.0.x | ⚠️ 大概率可用 | 脚本按内容特征识别，锚点不变即可 |
 

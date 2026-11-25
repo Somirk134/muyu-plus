@@ -35,7 +35,10 @@ def locate():
     """按内容特征定位，不依赖文件名和函数名。"""
     import re as _re
     kw_body = _re.compile(r"function \w+\(e\)\{return!e\.banned&&e\.access\.state!==`expired`&&e\.access\.state!==`none`\}")
-    store = find_one(ASSETS, lambda s, n: n.startswith("store-") and kw_body.search(s), "store")
+    store = find_one(
+        ASSETS,
+        lambda s, n: n.startswith("store-") and (kw_body.search(s) or "/*muyu:active*/" in s),
+        "store")
     appjs = find_one(ASSETS, lambda s, n: n.startswith("App-") and ("muyu.upgrade.notice" in s or "muyu.sidebarAccount.daysLeft" in s), "App")
     chunk = find_one(CHUNKS, lambda s, n: n.startswith("browser-identity-mode-store-") and "X-Request-Id" in s, "chunk")
     return store, appjs, chunk
@@ -159,6 +162,60 @@ def patch_chunk(src, revert):
             changed.append("翻译拦截注入")
     return src, changed
 
+# ---------- 直连白名单（网络监控兼容）----------
+# Muyu 把自家服务器设为「永远直连」，与 Clash 的 fake-ip 冲突。
+# 清空这个列表，让请求走用户已配好的代理。
+
+RE_DIRECT_CHUNK = re.compile(r"var (\w+)=\[`muyu\.pansent\.site`,`relay\.muyu\.pansent\.site`\];")
+RE_DIRECT_SHARED = re.compile(r"exports\.MUYU_DIRECT_HOSTS = \['muyu\.pansent\.site',\s*'relay\.muyu\.pansent\.site'\];")
+
+def patch_direct_hosts(revert):
+    changed = []
+    # 1) chunk 内的内联副本
+    for name in os.listdir(CHUNKS):
+        if not name.endswith(".js"):
+            continue
+        path = os.path.join(CHUNKS, name)
+        src = open(path, encoding="utf-8", errors="replace").read()
+        if revert:
+            if "/*muyu:direct*/" not in src:
+                continue
+            new = re.sub(r"var (\w+)=\[\]/\*muyu:direct\*/;",
+                         r"var \1=[`muyu.pansent.site`,`relay.muyu.pansent.site`];", src)
+        else:
+            if "/*muyu:direct*/" in src:
+                continue
+            m = RE_DIRECT_CHUNK.search(src)
+            if not m:
+                continue
+            new = src.replace(m.group(0), f"var {m.group(1)}=[]/*muyu:direct*/;")
+        if new != src:
+            backup_once(path)
+            open(path, "w", encoding="utf-8").write(new)
+            changed.append(name)
+
+    # 2) shared/muyu/muyu-direct-hosts.js
+    shared = os.path.join(OUT, "shared/muyu/muyu-direct-hosts.js")
+    if os.path.exists(shared):
+        src = open(shared, encoding="utf-8", errors="replace").read()
+        if revert:
+            if "/*muyu:direct*/" in src:
+                new = src.replace("exports.MUYU_DIRECT_HOSTS = []; /*muyu:direct*/",
+                                  "exports.MUYU_DIRECT_HOSTS = ['muyu.pansent.site', 'relay.muyu.pansent.site'];")
+            else:
+                new = src
+        else:
+            if "/*muyu:direct*/" in src:
+                new = src
+            else:
+                m = RE_DIRECT_SHARED.search(src)
+                new = src.replace(m.group(0), "exports.MUYU_DIRECT_HOSTS = []; /*muyu:direct*/") if m else src
+        if new != src:
+            backup_once(shared)
+            open(shared, "w", encoding="utf-8").write(new)
+            changed.append("muyu-direct-hosts.js")
+    return changed
+
 # ---------- 主流程 ----------
 def backup_once(path):
     os.makedirs(BACKUP, exist_ok=True)
@@ -200,6 +257,11 @@ def main():
         open(path, "w", encoding="utf-8").write(new)
         total += len(changed)
         log(f"[{label}] ✓ {', '.join(changed)}  ({os.path.basename(path)})")
+    net_changed = patch_direct_hosts(revert)
+    if net_changed:
+        total += len(net_changed)
+        log(f"[net] ✓ 直连白名单{'还原' if revert else '清空'}: {', '.join(net_changed)}")
+
     log("-" * 56)
     log(("回滚完成" if revert else "修复完成") + f"，共 {total} 处")
     return 0
