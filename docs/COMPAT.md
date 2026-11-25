@@ -6,6 +6,7 @@
 |---|---|---|
 | 2.0.1 | ✅ 已验证 | `bze` 为 Pro 判定函数名 |
 | 2.0.3 | ✅ 已验证 | `bze` 改名 `xze`，`AW` 调用随之变化 |
+| 2.0.5 | ✅ 已验证 | `kW`→`TW`、`xze`→`Tze`、`AW`→`EW`；脚本已改为完全不依赖函数名 |
 | 2.0.4 | ✅ 已验证 | 锚点与 2.0.3 一致（`xze` / `AW`），仅构建 hash 变化 |
 | 其他 2.0.x | ⚠️ 大概率可用 | 脚本按内容特征识别，锚点不变即可 |
 
@@ -23,10 +24,13 @@ function xze(e,t){ ... return kW(e) && (n===null||Number.isNaN(n)||n>t) }
 function AW(e,t){ ... return n ? xze(n,t) : !1 }
 ```
 
-所以 `patch.py` **不再写死函数名**，改用正则：
+2.0.5 又改了一次名字：`kW`→`TW`、`xze`→`Tze`、`AW`→`EW`。
+
+所以 `patch.py` **完全不依赖函数名**，用「函数体特征」匹配，捕获实际名字后再替换：
 
 ```python
-RE_PRO = re.compile(r"function (\w+)\(e,t\)\{let n=e\.access\.activeUntil\?Date\.parse\(e\.access\.activeUntil\):null;return kW\(e\)&&\(n===null\|\|Number\.isNaN\(n\)\|\|n>t\)\}")
+RE_KW  = re.compile(r"function (\w+)\(e\)\{return!e\.banned&&e\.access\.state!==`expired`&&e\.access\.state!==`none`\}")
+RE_PRO = re.compile(r"function (\w+)\(e,t\)\{let n=e\.access\.activeUntil\?Date\.parse\(e\.access\.activeUntil\):null;return (\w+)\(e\)&&\(n===null\|\|Number\.isNaN\(n\)\|\|n>t\)\}")
 ```
 
 捕获函数名后按原样替换，改名不影响。

@@ -32,15 +32,18 @@ def find_one(folder, pred, label):
     return hits[0][0]
 
 def locate():
-    store = find_one(ASSETS, lambda s, n: n.startswith("store-") and "function kW(e)" in s, "store")
+    """按内容特征定位，不依赖文件名和函数名。"""
+    import re as _re
+    kw_body = _re.compile(r"function \w+\(e\)\{return!e\.banned&&e\.access\.state!==`expired`&&e\.access\.state!==`none`\}")
+    store = find_one(ASSETS, lambda s, n: n.startswith("store-") and kw_body.search(s), "store")
     appjs = find_one(ASSETS, lambda s, n: n.startswith("App-") and ("muyu.upgrade.notice" in s or "muyu.sidebarAccount.daysLeft" in s), "App")
     chunk = find_one(CHUNKS, lambda s, n: n.startswith("browser-identity-mode-store-") and "X-Request-Id" in s, "chunk")
     return store, appjs, chunk
 
 # ---------- 规则 ----------
-RE_KW = re.compile(r"function kW\(e\)\{return!e\.banned&&e\.access\.state!==`expired`&&e\.access\.state!==`none`\}")
-RE_PRO = re.compile(r"function (\w+)\(e,t\)\{let n=e\.access\.activeUntil\?Date\.parse\(e\.access\.activeUntil\):null;return kW\(e\)&&\(n===null\|\|Number\.isNaN\(n\)\|\|n>t\)\}")
-RE_AW = re.compile(r"function (\w+)\(e,t\)\{let n=e\?\.state===`signed-in`\|\|e\?\.state===`offline`\?e\.account:null;return n\?\w+\(n,t\):!1\}")
+RE_KW = re.compile(r"function (\w+)\(e\)\{return!e\.banned&&e\.access\.state!==`expired`&&e\.access\.state!==`none`\}")
+RE_PRO = re.compile(r"function (\w+)\(e,t\)\{let n=e\.access\.activeUntil\?Date\.parse\(e\.access\.activeUntil\):null;return (\w+)\(e\)&&\(n===null\|\|Number\.isNaN\(n\)\|\|n>t\)\}")
+RE_AW = re.compile(r"function (\w+)\(e,t\)\{let n=e\?\.state===`signed-in`\|\|e\?\.state===`offline`\?e\.account:null;return n\?(\w+)\(n,t\):!1\}")
 RE_BADGE = re.compile(r"if\(!(\w+)\.access\.activeUntil\)return\{name:(\w+),initial:(\w+),tone:`muted`,standing:(\w+)\(`muyu\.account\.active`,`Muyu Pro`\)\};")
 
 MARK_KW = "/*muyu:active*/"
@@ -51,26 +54,31 @@ MARK_BADGE = "/*muyu:badge*/"
 def patch_store(src, revert):
     changed = []
     if revert:
-        src2 = src.replace("function kW(e){return!0"+MARK_KW+"}", "function kW(e){return!e.banned&&e.access.state!==`expired`&&e.access.state!==`none`}")
-        if src2 != src: changed.append("kW 还原"); src = src2
-        m = re.search(r"function (\w+)\(e,t\)\{return!0"+re.escape(MARK_PRO)+r"\}", src)
+        # 先还原 kW（名字从占位符里取）
+        m = re.search(r"function (\w+)\(e\)\{return!0" + re.escape(MARK_KW) + r"\}", src)
+        if m:
+            src = src.replace(m.group(0), f"function {m.group(1)}(e){{return!e.banned&&e.access.state!==`expired`&&e.access.state!==`none`}}")
+            changed.append("kW 还原")
+        kw = re.search(r"function (\w+)\(e\)\{return!e\.banned", src)
+        kw_name = kw.group(1) if kw else "kW"
+        m = re.search(r"function (\w+)\(e,t\)\{return!0" + re.escape(MARK_PRO) + r"\}", src)
         if m:
             name = m.group(1)
-            src = src.replace(m.group(0), f"function {name}(e,t){{let n=e.access.activeUntil?Date.parse(e.access.activeUntil):null;return kW(e)&&(n===null||Number.isNaN(n)||n>t)}}")
+            src = src.replace(m.group(0), f"function {name}(e,t){{let n=e.access.activeUntil?Date.parse(e.access.activeUntil):null;return {kw_name}(e)&&(n===null||Number.isNaN(n)||n>t)}}")
             changed.append("Pro 判定还原")
-        m = re.search(r"function (\w+)\(e,t\)\{return!0"+re.escape(MARK_AW)+r"\}", src)
+        pro = re.search(r"function (\w+)\(e,t\)\{let n=e\.access\.activeUntil", src)
+        pro_name = pro.group(1) if pro else "bze"
+        m = re.search(r"function (\w+)\(e,t\)\{return!0" + re.escape(MARK_AW) + r"\}", src)
         if m:
             name = m.group(1)
-            pro = RE_PRO.search(src)
-            callee = pro.group(1) if pro else "xze"
-            src = src.replace(m.group(0), f"function {name}(e,t){{let n=e?.state===`signed-in`||e?.state===`offline`?e.account:null;return n?{callee}(n,t):!1}}")
+            src = src.replace(m.group(0), f"function {name}(e,t){{let n=e?.state===`signed-in`||e?.state===`offline`?e.account:null;return n?{pro_name}(n,t):!1}}")
             changed.append("入口守卫还原")
         return src, changed
 
     m = RE_KW.search(src)
     if m:
-        src = src.replace(m.group(0), "function kW(e){return!0"+MARK_KW+"}")
-        changed.append("账号可用判定 kW")
+        src = src.replace(m.group(0), f"function {m.group(1)}(e){{return!0{MARK_KW}}}")
+        changed.append("账号可用判定 " + m.group(1))
     m = RE_PRO.search(src)
     if m:
         src = src.replace(m.group(0), f"function {m.group(1)}(e,t){{return!0{MARK_PRO}}}")
@@ -90,7 +98,7 @@ def patch_app(src, revert):
     if not m: return src, []
     return src.replace(m.group(0), "if(!0)return{name:a,initial:o,tone:`muted`,standing:n(`muyu.account.active`,`Muyu Pro`)};"), ["侧栏徽章"]
 
-RE_SEND = re.compile(r"async send\(e\)\{let t=\(0,d\.randomUUID\)\(\)")
+RE_SEND = re.compile(r"async send\(e\)\{let t=\(0,[A-Za-z0-9_$]*\.randomUUID\)\(\)")
 RE_JSON = re.compile(r"async json\(e\)\{return await\(await this\.send\(e\)\)\.json\(\)\}")
 
 def wrap_code():
