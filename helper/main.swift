@@ -12,8 +12,8 @@ let CONFIG = MUYU_DIR + "/translation-provider.json"
 let HELPER_CFG = MUYU_DIR + "/helper.json"
 let LOG = MUYU_DIR + "/provider.log"
 let REPO = "lancemorii-git/muyu-plus"
-let SELF_VERSION = "1.6.2"
-let SUPPORTED = ["2.0.1", "2.0.3", "2.0.4"]
+let SELF_VERSION = "1.7"
+let SUPPORTED = ["2.0.1", "2.0.3", "2.0.4", "2.0.5"]
 
 func muyuCompatible(_ version: String?) -> Bool {
     guard let version = version, !version.isEmpty else { return false }
@@ -66,9 +66,15 @@ func muyuVersion() -> String? {
 
 func storeFile() -> String? {
     guard let names = try? FileManager.default.contentsOfDirectory(atPath: ASSETS) else { return nil }
+    let body = try? NSRegularExpression(pattern: "function \\w+\\(e\\)\\{return!e\\.banned")
     for n in names where n.hasPrefix("store-") && n.hasSuffix(".js") {
         let p = ASSETS + "/" + n
-        if readText(p).contains("function kW(e)") { return p }
+        let text = readText(p)
+        if text.contains("/*muyu:active*/") { return p }
+        if let r = body {
+            let range = NSRange(text.startIndex..., in: text)
+            if r.firstMatch(in: text, range: range) != nil { return p }
+        }
     }
     return nil
 }
@@ -118,6 +124,36 @@ func autoPatchEnabled() -> Bool {
 
 func patchFullyApplied() -> Bool {
     patchItems().allSatisfy { ($0["ok"] as? Bool) == true }
+}
+
+func netPatched() -> Bool {
+    guard let names = try? FileManager.default.contentsOfDirectory(atPath: CHUNKS) else { return false }
+    for n in names where n.hasPrefix("browser-identity-mode-store-") && n.hasSuffix(".js") {
+        if readText(CHUNKS + "/" + n).contains("/*muyu:direct*/") { return true }
+    }
+    return false
+}
+
+func fakeIpDetected() -> Bool {
+    let (code, out) = sh(["/usr/bin/dig", "+short", "muyu.pansent.site", "A"])
+    guard code == 0 else { return false }
+    return out.split(separator: "\n").contains { line in
+        let ip = line.trimmingCharacters(in: .whitespaces)
+        return ip.hasPrefix("198.18.") || ip.hasPrefix("198.19.")
+    }
+}
+
+func netMode() -> String {
+    (readJSON(HELPER_CFG)["networkMode"] as? String) ?? "auto"
+}
+
+func setNetMode(_ mode: String) {
+    var cfg = readJSON(HELPER_CFG)
+    cfg["networkMode"] = mode
+    try? FileManager.default.createDirectory(atPath: MUYU_DIR, withIntermediateDirectories: true)
+    if let d = try? JSONSerialization.data(withJSONObject: cfg, options: [.prettyPrinted, .sortedKeys]) {
+        try? d.write(to: URL(fileURLWithPath: HELPER_CFG))
+    }
 }
 
 func patchItems() -> [[String: Any]] {
@@ -309,6 +345,7 @@ final class Helper: NSObject, NSApplicationDelegate, WKScriptMessageHandler, WKN
         case "restart": restartMuyu()
         case "saveConfig": saveConfig(body)
         case "test": testTranslation()
+        case "setNetMode": if let m = body["mode"] as? String { applyNetMode(m) }
         case "listVersions": fetchVersions()
         case "downloadVersion": if let v = body["version"] as? String { downloadVersion(v) }
         case "cancelDownload": downloadCancelled = true
@@ -351,6 +388,12 @@ final class Helper: NSObject, NSApplicationDelegate, WKScriptMessageHandler, WKN
                 "maskedKey": mask(cfg["apiKey"] as? String ?? ""),
             ],
             "logTail": logTail.isEmpty ? "（暂无调用记录）" : logTail,
+            "net": [
+                "mode": netMode(),
+                "patched": netPatched(),
+                "fakeIp": fakeIpDetected(),
+                "conflict": fakeIpDetected() && !netPatched(),
+            ],
             "autoPatch": autoPatchEnabled(),
             "self": ["version": SELF_VERSION],
         ]
@@ -468,6 +511,23 @@ final class Helper: NSObject, NSApplicationDelegate, WKScriptMessageHandler, WKN
             let (code, out) = sh([node, "-e", script])
             DispatchQueue.main.async {
                 self.js("window.__onResult(\(self.json(["id": "test", "ok": code == 0, "message": out.trimmingCharacters(in: .whitespacesAndNewlines)])))")
+            }
+        }
+    }
+
+    // ---------- 网络兼容 ----------
+    func applyNetMode(_ mode: String) {
+        setNetMode(mode)
+        var arg = "on"
+        if mode == "direct" { arg = "off" }
+        if mode == "auto" { arg = fakeIpDetected() ? "on" : "off" }
+        DispatchQueue.global().async {
+            let (code, out) = sh(["/usr/bin/python3", self.resource("patch.py"), "--net", arg])
+            DispatchQueue.main.async {
+                let msg = code == 0 ? out : "操作失败"
+                self.js("window.__onResult(\(self.json(["id": "net", "ok": code == 0, "message": msg, "toast": "网络模式已切换，重启 Muyu 生效"])))")
+                self.restartMuyu(silent: true)
+                DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { self.pushState() }
             }
         }
     }

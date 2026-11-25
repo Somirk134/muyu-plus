@@ -224,6 +224,16 @@ def backup_once(path):
         shutil.copy2(path, dst)
 
 def main():
+    if "--net" in sys.argv:
+        i = sys.argv.index("--net")
+        val = sys.argv[i + 1] if len(sys.argv) > i + 1 else "on"
+        changed = patch_direct_hosts(val == "off")
+        if changed:
+            print(("已关闭网络兼容（恢复直连）" if val == "off" else "已开启网络兼容（走代理）") + "：" + ", ".join(changed))
+        else:
+            print("网络补丁已是目标状态，无需改动")
+        return 0
+
     revert = "--revert" in sys.argv
     check = "--check" in sys.argv
     store, appjs, chunk = locate()
