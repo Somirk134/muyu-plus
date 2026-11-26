@@ -15,6 +15,11 @@ set -euo pipefail
 FILE="${1:?安装包路径}"
 VER="${2:?版本号}"
 NOTE="${3:-}"
+# 如果第三个参数以 @ 开头，视为说明文件路径
+if [ "${NOTE#@}" != "$NOTE" ]; then
+  NOTEFILE="${NOTE#@}"
+  [ -f "$NOTEFILE" ] && NOTE=$(cat "$NOTEFILE")
+fi
 TOKEN="${GITEE_TOKEN:?请设置 GITEE_TOKEN}"
 OWNER="lancemorii-git"; REPO="muyu-plus"
 API="https://gitee.com/api/v5/repos/$OWNER/$REPO"
@@ -43,7 +48,8 @@ BODY="Muyu 官方安装包归档 · ${VER}
 - 大小：${SIZE} 字节
 - SHA256：${SHA}
 - 归档日期：$(date +%F)
-${NOTE:+- 说明：${NOTE}}
+${NOTE:+- 更新内容：
+${NOTE}}
 
 文件按 40MB 分片，下载全部 part 后运行 scripts/reassemble.command 合并校验。"
 JSON=$(python3 - "$TOKEN" "$TAG" "$VER" "$BODY" <<'PY'

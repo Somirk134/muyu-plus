@@ -15,7 +15,7 @@
       "part_size": 41943040,
       "tag": "muyu-v2.0.5",
       "release": "https://gitee.com/lancemorii-git/muyu-plus/releases/tag/muyu-v2.0.5",
-      "notes": "从官方增量更新包还原"
+      "notes": "新增：内置浏览器隐私模式（关闭浏览器时删除 / 保留登录 / 每个标签页独立，加密 DNS + 关闭 WebRTC）\n新增：手机上的 Muyu 设置页（显示已连接手机、支持断开）\n改进：语音输入补充错误提示（Pro 限制 / 未登录 / 网络异常）\n改进：订阅页显示续费日期"
     },
     {
       "version": "2.0.4",
@@ -28,7 +28,7 @@
       "part_size": 41943040,
       "tag": "muyu-v2.0.4",
       "release": "https://gitee.com/lancemorii-git/muyu-plus/releases/tag/muyu-v2.0.4",
-      "notes": "从官方增量包还原，锚点与 2.0.3 一致"
+      "notes": "新增：跨项目对话同步（把非项目文件夹里的对话并入项目）\n新增：托盘菜单显示「进行中的对话 / 等你处理」\n改进：订阅信息增加额外用量余额、有效期\n改进：网络设置支持 VPN 仅 IPv4 路由，代理密码明文提示"
     },
     {
       "version": "2.0.3",
@@ -41,7 +41,7 @@
       "part_size": 41943040,
       "tag": "muyu-v2.0.3",
       "release": "https://gitee.com/lancemorii-git/muyu-plus/releases/tag/muyu-v2.0.3",
-      "notes": "第一个归档版本"
+      "notes": "首个归档版本（基线）\n已知功能：内置浏览器、网络监控、双向翻译、语音输入、手机端\n说明：官方未提供更早的更新日志，此版本作为对比基线"
     }
   ]
 }

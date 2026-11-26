@@ -297,7 +297,7 @@ input:not([type="checkbox"]):focus { border-color: rgba(76,141,255,.6); box-shad
 }
 .veritem .v-main { flex: 1; min-width: 0; }
 .veritem .v-ver { font-size: 13px; font-weight: 600; }
-.veritem .v-meta { font-size: 10.5px; color: var(--dim); margin-top: 2px; }
+.veritem .v-meta { font-size: 10.5px; color: var(--dim); margin-top: 2px; white-space: pre-line; line-height: 1.5; }
 .veritem .v-actions { display: flex; gap: 6px; }
 
 .bar { height: 6px; border-radius: 3px; background: rgba(255,255,255,.08); overflow: hidden; margin: 8px 0; }
