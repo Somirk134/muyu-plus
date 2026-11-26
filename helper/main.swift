@@ -529,7 +529,7 @@ final class Helper: NSObject, NSApplicationDelegate, WKScriptMessageHandler, WKN
     // ---------- 历史版本 ----------
     func fetchVersions() {
         DispatchQueue.global().async {
-            let url = URL(string: "https://gitee.com/lancemorii-git/muyu-plus/raw/master/versions.json")!
+            let url = URL(string: "https://gitee.com/lancemorii-git/muyu-plus/raw/master/versions.json?t=\(Int(Date().timeIntervalSince1970))")!
             var req = URLRequest(url: url); req.timeoutInterval = 20
             let sem = DispatchSemaphore(value: 0)
             var list: [[String: Any]] = []
