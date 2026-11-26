@@ -268,11 +268,6 @@ def main():
         open(path, "w", encoding="utf-8").write(new)
         total += len(changed)
         log(f"[{label}] ✓ {', '.join(changed)}  ({os.path.basename(path)})")
-    net_changed = patch_direct_hosts(revert)
-    if net_changed:
-        total += len(net_changed)
-        log(f"[net] ✓ 直连白名单{'还原' if revert else '清空'}: {', '.join(net_changed)}")
-
     log("-" * 56)
     log(("回滚完成" if revert else "修复完成") + f"，共 {total} 处")
     return 0

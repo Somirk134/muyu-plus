@@ -602,7 +602,8 @@ final class Helper: NSObject, NSApplicationDelegate, WKScriptMessageHandler, WKN
                     continue
                 }
 
-                let urlStr = "https://gitee.com/lancemorii-git/muyu-plus/releases/download/\(tag)/\(name)"
+                let repo = (info["repo"] as? String) ?? "muyu-plus"
+            let urlStr = "https://gitee.com/lancemorii-git/\(repo)/releases/download/\(tag)/\(name)"
                 guard let url = URL(string: urlStr) else { continue }
                 var ok = false
                 for attempt in 1...6 {
