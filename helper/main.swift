@@ -392,7 +392,7 @@ final class Helper: NSObject, NSApplicationDelegate, WKScriptMessageHandler, WKN
                 "mode": netMode(),
                 "patched": netPatched(),
                 "fakeIp": fakeIpDetected(),
-                "conflict": fakeIpDetected() && !netPatched(),
+                "fakeIpWarn": fakeIpDetected(),
             ],
             "autoPatch": autoPatchEnabled(),
             "self": ["version": SELF_VERSION],
@@ -520,7 +520,7 @@ final class Helper: NSObject, NSApplicationDelegate, WKScriptMessageHandler, WKN
         setNetMode(mode)
         var arg = "on"
         if mode == "direct" { arg = "off" }
-        if mode == "auto" { arg = fakeIpDetected() ? "on" : "off" }
+        if mode == "auto" { arg = "off" }
         DispatchQueue.global().async {
             let (code, out) = sh(["/usr/bin/python3", self.resource("patch.py"), "--net", arg])
             DispatchQueue.main.async {

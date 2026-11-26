@@ -146,14 +146,15 @@ def wrap_code():
 
 def patch_chunk(src, revert):
     if revert:
-        new = src.replace("async __muyuSend(e){let t=(0,d.randomUUID)()", "async send(e){let t=(0,d.randomUUID)()")
+        new = re.sub(r"async __muyuSend\(e\)\{", "async send(e){", src)
         new = new.replace(wrap_code(), "async json(e){return await(await this.send(e)).json()}")
         return new, (["翻译拦截还原"] if new != src else [])
     changed = []
     if "async __muyuSend(e){" not in src:
         m = RE_SEND.search(src)
         if not m: return src, []
-        src = src.replace(m.group(0), "async __muyuSend(e){let t=(0,d.randomUUID)()")
+        replacement = "async __muyuSend(e){" + m.group(0)[len("async send(e){"):]
+        src = src.replace(m.group(0), replacement)
         changed.append("send 改名")
     if "async __muyuSend(e){" in src and wrap_code() not in src:
         m = RE_JSON.search(src)
