@@ -254,7 +254,6 @@ document.addEventListener('DOMContentLoaded', () => {
   $('auto-patch').onchange = () => call('setAutoPatch', { enabled: $('auto-patch').checked });
   $('btn-check-update').onclick = () => call('checkUpdate');
   $('btn-install').onclick = () => call('installUpdate');
-  $('btn-open-repo').onclick = () => call('openUrl', { url: 'https://gitee.com/lancemorii-git/muyu-plus' });
 
   $('btn-quit').onclick = () => call('quit');
 

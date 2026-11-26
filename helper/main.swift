@@ -718,10 +718,16 @@ final class Helper: NSObject, NSApplicationDelegate, WKScriptMessageHandler, WKN
             }
             let dl = zip?["browser_download_url"] as? String
 
-            let newer = tag.compare(SELF_VERSION, options: .numeric) == .orderedDescending
-            let msg = newer
-                ? "最新版本 v\(tag)\n\n\(body)"
-                : "当前 v\(SELF_VERSION) 已是最新（远端 v\(tag.isEmpty ? "?" : tag)）"
+            let cmp = tag.compare(SELF_VERSION, options: .numeric)
+            let newer = cmp == .orderedDescending
+            let msg: String
+            if newer {
+                msg = "发现新版本 v\(tag)\n\n\(body)"
+            } else if cmp == .orderedAscending {
+                msg = "本地是 v\(SELF_VERSION)，线上最新是 v\(tag)。\n本地版本更新，可能是开发版。"
+            } else {
+                msg = "当前 v\(SELF_VERSION) 已是最新。"
+            }
             let payloadOut: [String: Any] = [
                 "id": "update",
                 "ok": newer,
