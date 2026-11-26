@@ -388,12 +388,6 @@ final class Helper: NSObject, NSApplicationDelegate, WKScriptMessageHandler, WKN
                 "maskedKey": mask(cfg["apiKey"] as? String ?? ""),
             ],
             "logTail": logTail.isEmpty ? "（暂无调用记录）" : logTail,
-            "net": [
-                "mode": netMode(),
-                "patched": netPatched(),
-                "fakeIp": fakeIpDetected(),
-                "fakeIpWarn": fakeIpDetected(),
-            ],
             "autoPatch": autoPatchEnabled(),
             "self": ["version": SELF_VERSION],
         ]

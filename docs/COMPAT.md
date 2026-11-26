@@ -16,8 +16,15 @@ Muyu 把 `muyu.pansent.site` / `relay.muyu.pansent.site` 设为「永远直连�
 - `out/main/chunks/browser-identity-mode-store-*.js`：`var Xx=[...]` → `var Xx=[]`
 - `out/shared/muyu/muyu-direct-hosts.js`：`MUYU_DIRECT_HOSTS = [...]` → `[]`
 
-效果：Muyu 自己的服务器流量也走用户已配好的代理（网络监控仍然全程工作）。
-`--revert` 会还原。
+**默认不启用**。只在极端情况下手动使用：
+
+```bash
+python3 patch.py --net on    # 让 Muyu 服务器走代理
+python3 patch.py --net off   # 恢复原生直连（默认）
+```
+
+注意：2.0.5 曾出现「无法连接 Muyu」，最终定位为补丁写死 `d.randomUUID` 的 bug，
+与网络无关。这个开关仅作为特殊代理环境的备用手段，不在界面暴露。
 | 2.0.4 | ✅ 已验证 | 锚点与 2.0.3 一致（`xze` / `AW`），仅构建 hash 变化 |
 | 其他 2.0.x | ⚠️ 大概率可用 | 脚本按内容特征识别，锚点不变即可 |
 

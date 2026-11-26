@@ -104,23 +104,6 @@ function render(s) {
     .join('');
   if ($('auto-patch')) $('auto-patch').checked = s.autoPatch !== false;
 
-  // network
-  const net = s.net || {};
-  const pill = $('net-pill');
-  if (net.patched) { pill.textContent = '已走代理'; pill.className = 'pill ok'; }
-  else { pill.textContent = '原生直连'; pill.className = 'pill'; }
-  for (const b of document.querySelectorAll('#net-seg button')) {
-    b.classList.toggle('active', b.dataset.net === (net.mode || 'auto'));
-  }
-  const hints = {
-    auto: net.fakeIpWarn
-      ? '检测到 Clash fake-ip。一般不影响使用；若账号显示「无法连接」，再切到「走代理」重试。'
-      : '默认保持 Muyu 原生直连，不做任何网络改动。',
-    direct: '保持 Muyu 原生行为：自家服务器强制直连。',
-    proxy: 'Muyu 自家服务器也走系统代理。只有原生直连连不上时才需要。',
-  };
-  $('net-hint').textContent = hints[net.mode || 'auto'];
-
   // account
   const acc = s.account;
   $('pro-state').textContent = acc.active ? 'Muyu Pro' : '已过期';
@@ -258,10 +241,6 @@ document.addEventListener('DOMContentLoaded', () => {
     if (key) payload.apiKey = key;
     call('saveConfig', payload);
   };
-
-  for (const b of document.querySelectorAll('#net-seg button')) {
-    b.onclick = () => call('setNetMode', { mode: b.dataset.net });
-  }
 
   $('btn-test').onclick = () => call('test');
   $('btn-log').onclick = () => call('openLog');
