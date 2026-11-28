@@ -76,9 +76,15 @@ GITEE_TOKEN=xxx ./scripts/archive-muyu.sh 包.zip 2.0.6 @notes-2.0.6.txt
 ## 新增一个版本
 
 ```bash
-GITEE_TOKEN=xxx ./scripts/archive-muyu.sh \
-  ~/Downloads/Muyu_2.0.4_arm64.dmg 2.0.4 "修复翻译卡顿"
+# 默认 20MB 分片，传到 muyu-archive 仓库
+GITEE_TOKEN=xxx ./scripts/archive-muyu.sh ~/Downloads/Muyu_2.0.8_arm64.zip 2.0.8 "更新说明"
+
+# 自定义分片大小 / 目标仓库
+PART_MB=40 ARCHIVE_REPO=muyu-plus GITEE_TOKEN=xxx ./scripts/archive-muyu.sh ...
 ```
+
+脚本会：算哈希 → 分片 → 建 Release（已存在则复用）→ 跳过已上传分片 →
+逐片重试上传 → 校验每片大小 → 全部通过后才更新 `versions.json`。
 
 脚本会自动：算哈希 → 分片 → 建 Release → 上传 → 更新 versions.json → 提交。
 
