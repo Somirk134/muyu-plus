@@ -1,9 +1,23 @@
 {
   "schema": 1,
-  "updated": "2026-11-26",
+  "updated": "2026-11-28",
   "repo": "https://gitee.com/lancemorii-git/muyu-plus",
   "note": "Muyu 官方安装包归档。主仓库附件配额 1GB，超出后新版本分流到 muyu-archive 仓库（见 repo 字段）。",
   "versions": [
+    {
+      "version": "2.0.7",
+      "arch": "arm64",
+      "date": "2026-11-27",
+      "file": "Muyu_2.0.7_arm64.zip",
+      "size": 260896140,
+      "sha256": "497e22c7640e2c23feaea3abea4df26e614dab88388fc19fb5224ec3cd4740b8",
+      "parts": 13,
+      "part_size": 20971520,
+      "repo": "muyu-archive",
+      "tag": "muyu-v2.0.7",
+      "release": "https://gitee.com/lancemorii-git/muyu-archive/releases/tag/muyu-v2.0.7",
+      "notes": "新增：Claude 账号稳定性模块（备份清理 ~/.claude 旧号残留、Claude 专属固定代理端口、自动对齐子进程时区/语言、收敛遥测流量）\n新增：出口风控告警（国家跳变提醒、30 天 IP 变化统计、受限地区拦截）\n新增：环境检测（语言/定位/时区/时钟偏差/机房 IP/AI 连通性）\n新增：Antigravity 加速与账户管理"
+    },
     {
       "version": "2.0.6",
       "arch": "arm64",
