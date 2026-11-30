@@ -1,9 +1,23 @@
 {
   "schema": 1,
-  "updated": "2026-11-28",
+  "updated": "2026-11-30",
   "repo": "https://gitee.com/lancemorii-git/muyu-plus",
   "note": "Muyu 官方安装包归档。主仓库附件配额 1GB，超出后新版本分流到 muyu-archive 仓库（见 repo 字段）。",
   "versions": [
+    {
+      "version": "2.0.8",
+      "arch": "arm64",
+      "date": "2026-11-30",
+      "file": "Muyu_2.0.8_arm64.dmg",
+      "size": 253578860,
+      "sha256": "9a636c8ad267d6ce08a4fe451d5bf9ba838854637b6edea4eed83827db585d8c",
+      "parts": 13,
+      "part_size": 20971520,
+      "repo": "muyu-archive",
+      "tag": "muyu-v2.0.8",
+      "release": "https://gitee.com/lancemorii-git/muyu-archive/releases/tag/muyu-v2.0.8",
+      "notes": "新增：DNS 出口一致性检测（DNS 地区与代理 IP 地区不一致时拦截连接并提示）\n新增：网络监控显示启动检查阶段的拦截与拒绝原因\n新增：多智能体编排权限设置（主对话可批准子任务权限、子任务嵌套层数、自动关闭已完成子任务）\n新增：Antigravity 对话进行中切换账户的封号风险提示\n新增：侧栏会话置顶、切换前停止确认\n修复：翻译失败时的提示"
+    },
     {
       "version": "2.0.7",
       "arch": "arm64",
