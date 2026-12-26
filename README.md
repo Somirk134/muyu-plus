@@ -6,7 +6,7 @@
 
 **Muyu 本地增强工具 —— Pro 解锁 · 翻译接管与缓存 · 遥测禁传 · 桌面灵动岛**
 
-[![Version](https://img.shields.io/badge/version-v1.15.0-13796d?style=flat-square)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-v1.15.1-13796d?style=flat-square)](CHANGELOG.md)
 [![Muyu](https://img.shields.io/badge/Muyu-2.2.2%20%7C%202.2.0%20%7C%202.0.x-3a7069?style=flat-square)](docs/COMPAT.md)
 [![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20macOS-555?style=flat-square)](#-快速开始)
 [![Node](https://img.shields.io/badge/Node.js-%E2%89%A518-339933?style=flat-square)](#-windowscli-与自检)

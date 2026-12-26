@@ -207,8 +207,10 @@ function services(store: Store): Pane {
       { value: 'local', label: '仅本地', desc: '始终走上方自定义网关' },
     ],
     'auto',
+    { direction: 'up' },
   );
   const modeRow = h('div', { className: 'field' }, h('span', {}, '模式'), modeSelect.el);
+  const modeHelp = h('p', { className: 'mode-help' }, '自动模式会先请求 Muyu 官方服务，仅在请求失败时回落到本地网关。测试连接只检查本地网关。');
   const enabledToggle = toggle(true, () => {});
   const enabledRow = h('label', { className: 'setting' }, h('span', {}, '启用翻译接管'), enabledToggle);
 
@@ -283,6 +285,7 @@ function services(store: Store): Pane {
     key.row,
     model.row,
     modeRow,
+    modeHelp,
     enabledRow,
     h('div', { className: 'actions' }, save, test, h('span', { className: 'grow' }), openDir, openLog),
     note,

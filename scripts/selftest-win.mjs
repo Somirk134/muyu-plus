@@ -226,6 +226,20 @@ try {
   {
     req(path.join(home, '.muyu', 'translation-provider.js')).clearCache();
     writeCfg('auto');
+    writeAccount({ banned: false, until: new Date(Date.now() + 86400000).toISOString() });
+    const before = mockRequests.length;
+    const s = makeSender(() => new Response('upstream unavailable', { status: 503 }));
+    const r = await s.send(TRANSLATE_REQ);
+    const text = await r.text();
+    assert.match(text, /event: done/);
+    assert.match(text, /你好，世界/);
+    assert.equal(s.__calls.length, 1, 'HTTP 错误也应先尝试一次官方');
+    assert.equal(mockRequests.length, before + 1, '官方 HTTP 错误后应回落到本地');
+    ok('auto 模式：官方 HTTP 错误 → 自动回落本地');
+  }
+  {
+    req(path.join(home, '.muyu', 'translation-provider.js')).clearCache();
+    writeCfg('auto');
     writeAccount({ banned: true, until: new Date(Date.now() + 86400000).toISOString() });
     const before = mockRequests.length;
     const s = makeSender();

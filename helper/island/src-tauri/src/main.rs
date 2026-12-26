@@ -326,7 +326,7 @@ fn main() {
             let toggle = MenuItem::with_id(app, "toggle", "显示 / 隐藏", true, None::<&str>)?;
             let quit = MenuItem::with_id(app, "quit", "退出", true, None::<&str>)?;
             let mut tray = TrayIconBuilder::new()
-                .tooltip("Muyu Plus v1.15.0")
+                .tooltip("Muyu Plus v1.15.1")
                 .menu(&Menu::with_items(app, &[&toggle, &quit])?)
                 .on_menu_event(|app, event| match event.id.as_ref() {
                     "toggle" => {

@@ -717,6 +717,12 @@ option {
   padding: 0 12px;
   cursor: text;
 }
+.mode-help {
+  margin: -8px 0 -2px 76px;
+  color: var(--dim);
+  font-size: 11px;
+  line-height: 1.4;
+}
 .note {
   min-width: 0;
   margin-left: 4px;
