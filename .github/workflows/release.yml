@@ -72,11 +72,14 @@ jobs:
             "dist-release" | Out-Null
 
           Copy-Item helper\island\src-tauri\target\release\muyu-island.exe "$stage\helper\island\release\muyu-island.exe" -Force
-          $dll = Get-ChildItem helper\island\src-tauri\target\release -Filter WebView2Loader.dll -ErrorAction SilentlyContinue | Select-Object -First 1
-          if (-not $dll) {
-            $dll = Get-ChildItem helper\island\src-tauri\target\release -Recurse -Filter WebView2Loader.dll -ErrorAction SilentlyContinue | Select-Object -First 1
-          }
-          if (-not $dll) { throw 'WebView2Loader.dll not found in Tauri build output' }
+          $dll = Get-ChildItem helper\island\src-tauri\target\release -Recurse -Filter WebView2Loader.dll -ErrorAction SilentlyContinue |
+            Where-Object { $_.FullName -match '\\x64\\' } |
+            Select-Object -First 1
+          if (-not $dll) { throw 'x64 WebView2Loader.dll not found in Tauri build output' }
+          $bytes = [System.IO.File]::ReadAllBytes($dll.FullName)
+          $peOff = [System.BitConverter]::ToInt32($bytes, 0x3C)
+          $machine = [System.BitConverter]::ToUInt16($bytes, $peOff + 4)
+          if ($machine -ne 0x8664) { throw ("WebView2Loader.dll is not x64 (machine=0x{0:X4})" -f $machine) }
           Copy-Item $dll.FullName "$stage\helper\island\release\WebView2Loader.dll" -Force
 
           Copy-Item helper\island\package.json "$stage\helper\island\package.json" -Force
