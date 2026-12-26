@@ -1,0 +1,36 @@
+body.preview {
+  background: linear-gradient(#b9c9cc, #dfe3dc 60%, #c9cdbf);
+}
+[data-theme='dark'] body.preview {
+  background: linear-gradient(#26343a, #3d4a49 60%, #2c3330);
+}
+.preview #stage[data-anchor='left'] {
+  right: auto;
+  width: 560px;
+}
+.preview #stage[data-anchor='right'] {
+  left: auto;
+  width: 560px;
+}
+.demo {
+  position: fixed;
+  bottom: 24px;
+  left: 50%;
+  translate: -50%;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  align-items: center;
+  gap: 6px;
+  width: max-content;
+  max-width: calc(100vw - 32px);
+  color: var(--text);
+}
+.demo span {
+  margin-right: 6px;
+}
+.demo button {
+  padding: 7px 12px;
+  border-radius: 8px;
+  background: var(--bg);
+}

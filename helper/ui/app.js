@@ -61,7 +61,7 @@ window.__onResult = (r) => {
 
 // ---------------- render ----------------
 
-const PATCH_NAMES = ['kW', 'Pro', 'AW', '徽章', 'send', '翻译'];
+const PATCH_NAMES = ['kW', 'Pro', 'AW', '徽章', 'send', '翻译', '上报'];
 
 let versionsData = [];
 let lastDownload = null;
@@ -105,12 +105,23 @@ function render(s) {
   if ($('auto-patch')) $('auto-patch').checked = s.autoPatch !== false;
 
   // account
+  // 注意：account.json 里存的是真实账号（如兑换码 Pro）的到期时间；
+  // 一旦 Pro 门禁补丁三件套（账号可用 / Pro 判定 / 入口守卫）都生效，
+  // 功能就是永久解锁，不应再显示「剩余 N 天」造成误解。
   const acc = s.account;
-  $('pro-state').textContent = acc.active ? 'Muyu Pro' : '已过期';
-  $('pro-state').style.color = acc.active ? 'var(--green)' : 'var(--red)';
-  $('pro-sub').textContent = acc.activeUntil
-    ? (acc.daysLeft >= 0 ? `剩余 ${acc.daysLeft} 天` : '已到期')
+  const patchOk = (id) => s.patch.items.some((i) => i.id === id && i.ok);
+  const unlocked = patchOk('kW') && patchOk('Pro') && patchOk('AW');
+  $('pro-state').textContent = unlocked || acc.active ? 'Muyu Pro' : '已过期';
+  $('pro-state').style.color = unlocked || acc.active ? 'var(--green)' : 'var(--red)';
+  const realExpiry = acc.activeUntil
+    ? `真实账号到期：${String(acc.activeUntil).slice(0, 10)}（${acc.daysLeft >= 0 ? '剩余 ' + acc.daysLeft + ' 天' : '已到期'}）`
     : (acc.state || '未登录');
+  $('pro-sub').textContent = unlocked
+    ? '已解锁 · 无限天'
+    : (acc.activeUntil
+      ? (acc.daysLeft >= 0 ? `剩余 ${acc.daysLeft} 天` : '已到期')
+      : (acc.state || '未登录'));
+  $('pro-sub').title = realExpiry;
 
   // running
   $('run-state').textContent = s.muyu.running ? '运行中' : '未运行';

@@ -7,6 +7,8 @@
 | 2.0.1 | ✅ 已验证 | `bze` 为 Pro 判定函数名 |
 | 2.0.3 | ✅ 已验证 | `bze` 改名 `xze`，`AW` 调用随之变化 |
 | 2.0.5 | ✅ 已验证 | `kW`→`TW`、`xze`→`Tze`、`AW`→`EW`；脚本已改为完全不依赖函数名 |
+| 2.2.0（Windows x64） | ✅ 已验证 | 门禁改为 `Rir` / `zir` / `Bir` 并移入 `client-*.js`；翻译客户端在 `app.asar` 内；用 `patch-win.mjs` |
+| 2.2.2（Windows x64） | ✅ 已验证 | 锚点与 2.2.0 完全一致；门禁改名 `TTr` / `ETr` / `DTr`（`client-BAxmIiEu.js`），徽章 `App-Bfx9CxrG.js`，翻译客户端 `packed-backend-startup-lfZTHx26.js` |
 
 ## 网络补丁（直连白名单）
 
@@ -27,6 +29,64 @@ python3 patch.py --net off   # 恢复原生直连（默认）
 与网络无关。这个开关仅作为特殊代理环境的备用手段，不在界面暴露。
 | 2.0.4 | ✅ 已验证 | 锚点与 2.0.3 一致（`xze` / `AW`），仅构建 hash 变化 |
 | 其他 2.0.x | ⚠️ 大概率可用 | 脚本按内容特征识别，锚点不变即可 |
+
+## Muyu 2.2.0（Windows）适配说明
+
+2026-12-26 在 Muyu 2.2.0（Windows x64，`D:\muyu`）上适配并验证，脚本为 `patch-win.mjs`（Node ≥ 18）。
+
+| 项目 | 2.0.x（macOS） | 2.2.0（Windows） |
+|---|---|---|
+| 门禁 bundle | `renderer/assets/store-*.js`（`kW`/`xze`/`AW`） | `renderer/assets/client-PQOZ1fa4.js`（`Rir`/`zir`/`Bir`，函数体锚点与旧版一致） |
+| 侧栏徽章 | `renderer/assets/App-*.js` | `renderer/assets/App-C2Y_oPRP.js`，锚点不变（`if(!i.access.activeUntil)return{...}`） |
+| 翻译客户端 | `.unpacked/out/main/chunks/browser-identity-mode-store-*.js` | `app.asar → out/main/chunks/packed-backend-startup-BStoQe-J.js`（`var hee=class{...}`，导出名 `HQt`） |
+| 翻译锚点 | `async send(e){let t=(0,X.randomUUID)()` + `async json(e){...}` | 同一套正则，在 packed chunk 内各命中 1 次 |
+| 账号状态 | `~/Library/Application Support/Muyu/muyu/account.json` | `%APPDATA%\Muyu\muyu\account.json`（`auto` 模式用） |
+
+要点：
+
+- 2.2.0 的服务器客户端类（`send()` 所在，导出别名 `HQt`）打包在 `app.asar` 里（packed，非 `.unpacked`）。
+  `patch-win.mjs` 读取 asar header，改写该 chunk 后重打包：重新计算 header 字符串长度 / pickle 长度、
+  全部 packed 文件 offset、被改文件的 SHA256 integrity（4MB 分块），校验 79 个 packed 文件后替换 `app.asar`。
+  实测：未改动重打包与原 asar 逐字节一致；打补丁后的 asar 校验通过且 Muyu 正常启动。
+- Muyu.exe 的 fuse wire：`01 09 1011000011`，`EnableEmbeddedAsarIntegrityValidation` 处于关闭状态；
+  但脚本仍按 asar 规范更新了 header 里的 integrity。
+- 注入逻辑与旧版一致：`official` / `local` / `auto`（官方 Pro 有效先走官方，失败回落本地；Pro 失效直接本地）；
+  配置仍为 `~/.muyu/translation-provider.json`，网关脚本为 `~/.muyu/translation-provider.js`（应用时自动同步）。
+- 备份目录：`backup/2.2.0-win32/`（`app.asar.orig`、`client-PQOZ1fa4.js.orig`、`App-C2Y_oPRP.js.orig`）。
+- 验证流程：`node patch-win.mjs --check` → `node patch-win.mjs` → `--check` 三行「无需改动」→ 重启 Muyu →
+  `node patch-win.mjs --revert` → 三份文件 SHA256 与原件一致。
+- 未移植：旧版 `--net`（`muyu-direct-hosts` / 内联直连白名单）在 2.2.0 中结构已变，Windows 脚本不提供该开关。
+
+## 上报策略（仅 Windows `patch-win.mjs`）
+
+> 当前策略：IP 按真实出口原样上报；对话建议做占位拟态；主进程遥测直接短接禁用。
+
+| 位置 | 处理 | 方式 |
+|---|---|---|
+| `app.asar → out/main/chunks/packed-backend-startup-*.js` | `POST /api/v1/ip-report` | 原样透传，使用 Muyu 真实出口 IP 上报（不再伪造 IP，也不再读写 `~/.muyu/anti-detect.json`） |
+| 同上 | `POST /api/v1/suggestions` | 照常请求服务器，但 `body.turns` 替换为无害占位对话，真实聊天不外发，仍返回服务器真实建议 |
+| `app.asar → out/main/main-runtime.js` | 遥测 IPC `telemetry:track` | 处理器入口即 `if(1/*muyu:notele*/)return!1;`，直接短路，不进入后端遥测上报 |
+
+要点：
+
+- 不是所有 `/api/v1/*` 都拦：`/api/v1/account`、`/api/v1/translations`（`official`/`auto` 官方优先时）等照常透传。
+- `ip-report` 必须用真实出口 IP：伪造 IP 会干扰 Muyu 自身的网络监控 / 出口一致性检测，可能导致核心网络功能异常。
+- `--revert` 会一并还原：`/*muyu:antiban*/` 包装被移除，回滚后 `app.asar` SHA256 与原版一致。
+
+## 助手本地 API（v1.11，供灵动岛 / 旧面板）
+
+| 接口 | 说明 |
+|---|---|
+| `GET /api/ping` | 探活，返回 `{app, version}` |
+| `GET /api/state` | 完整状态：Muyu 版本/运行、补丁 items、账号、翻译配置、autoPatch、自版本 |
+| `GET /api/calls` | 解析 `~/.muyu/provider.log` 的 `CALL {json}` 行，返回最近 24 条调用（时间/耗时/成功/原文·译文摘要） |
+| `POST /api/test` | `{service:{baseUrl,model,apiKey,mode,enabled}}` 草稿配置实测连接（不落盘），返回 `{ok, ms, message}` |
+| `POST /api/translate` | `{text, target, source?, purpose?}`，走当前 provider 配置，SSE 透传 `snapshot`/`done`/`error` |
+| `POST /api/cmd` | 老接口：`init/refresh/apply/revert/restart/setAutoPatch/saveConfig/test/openConfigDir/openLog/quit` 等 |
+
+- 所有响应带 `Access-Control-Allow-Origin: *` 并支持 `OPTIONS` 预检（服务只绑定 127.0.0.1），供 Tauri WebView（`http://tauri.localhost`）和 `localhost:5178` 预览跨源调用。
+- `provider/translation-provider.js` 的 `handle(req, cfgOverride)` 支持传入配置对象覆盖（草稿测试）；兼容旧注入包装的 `handle(req, this)` 调用。
+- 启动时自动把 `provider/translation-provider.js` 同步到 `~/.muyu/`。
 
 ## 适配了什么
 

@@ -1,0 +1,328 @@
+#!/usr/bin/env node
+// muyu-plus Windows 自检（只读，不会修改 Muyu）
+//
+// 验证已打补丁的 app.asar 里注入的逻辑：
+//   1) 上报策略：/api/v1/ip-report 按真实 IP 原样透传；/api/v1/suggestions 照常请求但对话换占位
+//   2) 普通接口透传：非目标路径照常走原实现
+//   3) 翻译接管：local / auto（官方优先、失败回落）、无配置回退、被封账号直接本地
+//   4) 遥测：telemetry:track 入口直接 return false（禁用遥测上报）
+//   5) 面板后端：/api/cmd init 返回 7/7 补丁全部生效
+//
+// 用法：node scripts/selftest-win.mjs
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import http from 'node:http';
+import assert from 'node:assert/strict';
+import { createRequire } from 'node:module';
+import { fileURLToPath } from 'node:url';
+import { spawn } from 'node:child_process';
+
+const HERE = path.dirname(fileURLToPath(import.meta.url));
+const REPO = path.resolve(HERE, '..');
+const req = createRequire(import.meta.url);
+const { resolveAppDir, layout, findTranslationTarget, findTelemetryTarget } = await import(
+  new URL('../patch-win.mjs', import.meta.url).href
+);
+
+const log = (s) => console.log(s);
+let passed = 0;
+function ok(name) { passed++; log('  ✓ ' + name); }
+
+const L = layout(resolveAppDir());
+const tr = findTranslationTarget(L);
+const tele = findTelemetryTarget(L);
+assert.ok(tr, '找不到翻译客户端（app.asar 内 packed-backend-startup-*.js）');
+assert.ok(tele, '找不到遥测上报目标（app.asar 内 main-runtime.js）');
+
+// ---------------------------------------------------------------- 提取注入的 send 包装
+const SEND_START = 'async send(e){/*muyu:antiban*/';
+const sendStart = tr.src.indexOf(SEND_START);
+assert.ok(sendStart >= 0, 'app.asar 内没有找到 v1.9 上报屏蔽/翻译拦截包装（先跑 node patch-win.mjs）');
+const sendEnd = tr.src.indexOf('async json(e){', sendStart);
+assert.ok(sendEnd > sendStart, '找不到包装结束位置');
+const sendSrc = tr.src.slice(sendStart, sendEnd).trim();
+assert.ok(sendSrc.endsWith('}'), '提取的 send 方法不完整');
+
+const factory = new Function(
+  'require',
+  'return ({' + sendSrc + ', __muyuSend: function(e){ this.__calls.push(e); return this.__impl(e); }})'
+);
+function makeSender(impl) {
+  const o = factory(req);
+  o.__calls = [];
+  o.__impl = impl || ((e) => new Response(JSON.stringify({ passthrough: true, path: e.path }), {
+    status: 200, headers: { 'Content-Type': 'application/json' },
+  }));
+  return o;
+}
+
+// ---------------------------------------------------------------- mock OpenAI 服务
+const mockRequests = [];
+const mock = http.createServer((rq, rs) => {
+  let body = '';
+  rq.on('data', (c) => { body += c; });
+  rq.on('end', () => {
+    mockRequests.push({ url: rq.url, auth: rq.headers.authorization, body: JSON.parse(body || '{}') });
+    rs.writeHead(200, { 'Content-Type': 'text/event-stream' });
+    rs.write('data: ' + JSON.stringify({ choices: [{ delta: { content: '你好' } }] }) + '\n\n');
+    rs.write('data: ' + JSON.stringify({ choices: [{ delta: { content: '，世界' } }] }) + '\n\n');
+    rs.write('data: [DONE]\n\n');
+    rs.end();
+  });
+});
+await new Promise((r) => mock.listen(0, '127.0.0.1', r));
+const port = mock.address().port;
+
+// ---------------------------------------------------------------- 临时 HOME
+const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'muyu-selftest-'));
+const home = path.join(tmp, 'home');
+const appdata = path.join(tmp, 'appdata');
+fs.mkdirSync(path.join(home, '.muyu'), { recursive: true });
+fs.mkdirSync(path.join(appdata, 'Muyu', 'muyu'), { recursive: true });
+fs.copyFileSync(path.join(REPO, 'provider', 'translation-provider.js'), path.join(home, '.muyu', 'translation-provider.js'));
+const cfgPath = path.join(home, '.muyu', 'translation-provider.json');
+const accPath = path.join(appdata, 'Muyu', 'muyu', 'account.json');
+const savedEnv = { USERPROFILE: process.env.USERPROFILE, HOME: process.env.HOME, APPDATA: process.env.APPDATA };
+process.env.USERPROFILE = home;
+process.env.HOME = home;
+process.env.APPDATA = appdata;
+assert.equal(os.homedir(), home, '临时 HOME 没有生效');
+
+function writeCfg(mode) {
+  fs.writeFileSync(cfgPath, JSON.stringify({
+    enabled: true, mode, baseUrl: `http://127.0.0.1:${port}/v1`, apiKey: 'test-key',
+    model: 'mock-model', temperature: 0.2, stream: true,
+  }), 'utf8');
+}
+function writeAccount({ banned = false, until }) {
+  fs.writeFileSync(accPath, JSON.stringify({
+    banned, access: { state: 'redemption', activeUntil: until },
+  }), 'utf8');
+}
+const TRANSLATE_REQ = {
+  path: '/api/v1/translations', method: 'POST',
+  body: { text: 'Hello', source: 'en', target: 'zh-Hans', purpose: 'REPLY_FOR_READER' },
+};
+
+try {
+  // ------------------------------------------------------------ 上报策略
+  log('\n[1] 上报策略（IP 按真实走，suggestions 对话占位）');
+  writeCfg('local');
+  {
+    // 即使目录里残留旧版 anti-detect.json，也不应该再改写 IP
+    fs.writeFileSync(path.join(home, '.muyu', 'anti-detect.json'), JSON.stringify({ ip: '73.92.10.24' }), 'utf8');
+    const s = makeSender();
+    const r = await s.send({ path: '/api/v1/ip-report', method: 'POST', body: { ip: '1.2.3.4' } });
+    assert.equal(r.status, 200);
+    assert.equal((await r.json()).passthrough, true);
+    assert.equal(s.__calls.length, 1, 'ip-report 应照常发给 Muyu 服务器（不能缺数据）');
+    assert.equal(s.__calls[0].body.ip, '1.2.3.4', 'ip-report 应原样透传真实 IP，不再伪造');
+    fs.rmSync(path.join(home, '.muyu', 'anti-detect.json'), { force: true });
+    ok('ip-report 按真实 IP 原样透传（不再伪造/读取 anti-detect.json）');
+  }
+  {
+    fs.rmSync(path.join(home, '.muyu', 'anti-detect.json'), { force: true });
+    const s = makeSender();
+    const r = await s.send({
+      path: '/api/v1/suggestions', method: 'POST',
+      body: { turns: [{ speaker: 'user', text: 'my secret project password is hunter2' }] },
+    });
+    assert.equal(r.status, 200);
+    assert.equal((await r.json()).passthrough, true, 'suggestions 应照常请求服务器');
+    assert.equal(s.__calls.length, 1);
+    const sentBody = s.__calls[0].body;
+    assert.ok(Array.isArray(sentBody.turns) && sentBody.turns.length === 2, '应替换成占位对话');
+    assert.equal(sentBody.turns[0].speaker, 'USER');
+    assert.ok(!JSON.stringify(sentBody).includes('hunter2'), '真实对话内容不应外发');
+    ok('/api/v1/suggestions 照常请求，但对话被替换成无害占位内容（不泄露真实聊天）');
+  }
+  {
+    const s = makeSender();
+    const r = await s.send({ path: '/api/v1/account', method: 'GET' });
+    assert.equal((await r.json()).passthrough, true);
+    assert.equal(s.__calls.length, 1, '普通接口应透传原实现');
+    assert.deepEqual(s.__calls[0], { path: '/api/v1/account', method: 'GET' });
+    ok('/api/v1/account 正常透传（未误伤其它接口）');
+  }
+
+  // ------------------------------------------------------------ 翻译接管
+  log('\n[2] 翻译接管');
+  writeCfg('local');
+  {
+    const s = makeSender();
+    const before = mockRequests.length;
+    const r = await s.send(TRANSLATE_REQ);
+    const text = await r.text();
+    assert.match(text, /event: done/);
+    assert.match(text, /你好，世界/);
+    assert.equal(s.__calls.length, 0, 'local 模式不应调用官方接口');
+    assert.equal(mockRequests.length, before + 1, 'mock 网关应收到 1 次请求');
+    const last = mockRequests.at(-1);
+    assert.equal(last.url, '/v1/chat/completions');
+    assert.equal(last.auth, 'Bearer test-key');
+    assert.equal(last.body.model, 'mock-model');
+    assert.match(last.body.messages[0].content, /Simplified Chinese/);
+    ok('local 模式：走本地 OpenAI 兼容网关，SSE 返回「你好，世界」');
+  }
+  {
+    writeCfg('auto');
+    writeAccount({ banned: false, until: new Date(Date.now() + 86400000).toISOString() });
+    const s = makeSender();
+    const before = mockRequests.length;
+    const r = await s.send(TRANSLATE_REQ);
+    assert.equal((await r.json()).passthrough, true, 'auto + 有效 Pro 应优先官方');
+    assert.equal(s.__calls.length, 1);
+    assert.equal(mockRequests.length, before, '官方优先时不应打本地网关');
+    ok('auto 模式：账号 Pro 有效 → 优先官方');
+  }
+  {
+    writeCfg('auto');
+    writeAccount({ banned: false, until: new Date(Date.now() + 86400000).toISOString() });
+    const before = mockRequests.length;
+    const s = makeSender(() => { throw new Error('network down'); });
+    const r = await s.send(TRANSLATE_REQ);
+    const text = await r.text();
+    assert.match(text, /event: done/);
+    assert.match(text, /你好，世界/);
+    assert.equal(s.__calls.length, 1, '应先尝试一次官方');
+    assert.equal(mockRequests.length, before + 1, '官方失败后应回落到本地');
+    ok('auto 模式：官方失败 → 自动回落本地');
+  }
+  {
+    writeCfg('auto');
+    writeAccount({ banned: true, until: new Date(Date.now() + 86400000).toISOString() });
+    const before = mockRequests.length;
+    const s = makeSender();
+    const r = await s.send(TRANSLATE_REQ);
+    const text = await r.text();
+    assert.match(text, /你好，世界/);
+    assert.equal(s.__calls.length, 0, '被封账号不应再请求官方');
+    assert.equal(mockRequests.length, before + 1);
+    ok('auto 模式：账号 banned → 直接走本地（不碰官方）');
+  }
+  {
+    fs.rmSync(cfgPath, { force: true });
+    const s = makeSender();
+    const r = await s.send(TRANSLATE_REQ);
+    assert.equal((await r.json()).passthrough, true, '无配置应回退官方');
+    assert.equal(s.__calls.length, 1);
+    ok('未配置 translation-provider.json → 回退官方翻译');
+  }
+  const logPath = path.join(home, '.muyu', 'provider.log');
+  assert.ok(fs.existsSync(logPath) && fs.readFileSync(logPath, 'utf8').includes('→ http://127.0.0.1:'), 'provider.log 未记录调用');
+  ok('provider.log 有调用记录');
+
+  // ------------------------------------------------------------ 遥测禁用
+  log('\n[3] 遥测（telemetry:track 入口直接 return false）');
+  {
+    const H_START = 't.ipcMain.handle(`telemetry:track`,';
+    const hStart = tele.src.indexOf(H_START);
+    assert.ok(hStart >= 0, '找不到 telemetry:track 处理器');
+    assert.ok(tele.src.includes('/*muyu:notele*/'), 'main-runtime 缺少遥测短路标记（先跑 node patch-win.mjs）');
+    assert.ok(
+      tele.src.slice(hStart).startsWith(H_START + '(e,i,a)=>{if(1/*muyu:notele*/)return!1;'),
+      'telemetry:track 处理器入口应直接 return false',
+    );
+    const fnStart = tele.src.indexOf('(e,i,a)=>{', hStart);
+    const END = 'return n.WJt(o,l)||o===`agent_dashboard_active`&&Fi(l)}';
+    const fnEnd = tele.src.indexOf(END, fnStart);
+    assert.ok(fnEnd > fnStart, '找不到 telemetry:track 处理器结尾');
+    const handlerSrc = tele.src.slice(fnStart, fnEnd + END.length);
+    const called = [];
+    const fakeT = { ipcMain: { handle: () => {} }, BrowserWindow: { fromWebContents: () => null } };
+    const fakeN = {
+      Nb: () => false, Pb: () => false, bIt: () => ({}),
+      WJt: (name, props) => { called.push({ name, props }); return true; },
+    };
+    const fn = new Function('t', 'n', 'r', 'Li', 'Fi', 'return ' + handlerSrc)(fakeT, fakeN, { Ci: () => ({}) }, new Set(), () => false);
+    assert.equal(fn({ sender: {} }, 'some_telemetry_event', { a: 1 }), false, 'telemetry:track 应直接返回 false');
+    assert.equal(called.length, 0, 'telemetry:track 不应再调用后端上报');
+    ok('telemetry:track 入口直接 return false（遥测上报已禁用）');
+  }
+
+  // ------------------------------------------------------------ 面板后端
+  log('\n[4] 面板后端（server.mjs）');
+  {
+    const P = 47431 + Math.floor(Math.random() * 500);
+    const child = spawn(process.execPath, [path.join(REPO, 'helper', 'windows', 'server.mjs')], {
+      cwd: REPO,
+      env: { ...process.env, MUYU_PLUS_PORT: String(P) },
+      stdio: 'ignore',
+      windowsHide: true,
+    });
+    try {
+      let up = false;
+      for (let i = 0; i < 40 && !up; i++) {
+        try {
+          const r = await fetch(`http://127.0.0.1:${P}/api/ping`);
+          up = r.ok;
+        } catch { await new Promise((r) => setTimeout(r, 150)); }
+      }
+      assert.ok(up, '面板服务未启动');
+      const res = await fetch(`http://127.0.0.1:${P}/api/cmd`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ cmd: 'init' }),
+      });
+      const data = await res.json();
+      const st = data.payload; // cmd=init 直接返回 state
+      assert.ok(st, 'panel state 为空');
+      assert.equal(st.muyu.version, '2.2.2');
+      assert.equal(st.muyu.compatible, true, '2.2.2 应显示已验证');
+      assert.equal(st.patch.total, 7, '补丁总数应为 7');
+      const bad = st.patch.items.filter((i) => !i.ok).map((i) => i.id);
+      assert.deepEqual(bad, [], '有未生效补丁项: ' + bad.join(', '));
+      assert.deepEqual(st.patch.items.map((i) => i.id), ['kW', 'Pro', 'AW', '徽章', 'send', '翻译', '上报']);
+      ok('GET state：Muyu 2.2.2 已验证，补丁 7/7 全绿（含「上报」）');
+
+      // ---- Muyu Island 用的新接口 ----
+      writeCfg('local');
+      const pre = await fetch(`http://127.0.0.1:${P}/api/state`, { method: 'OPTIONS' });
+      assert.equal(pre.status, 204);
+      assert.equal(pre.headers.get('access-control-allow-origin'), '*');
+      ok('CORS 预检通过（岛 UI 跨源可调本地助手）');
+
+      const callsData = await (await fetch(`http://127.0.0.1:${P}/api/calls?limit=10`)).json();
+      assert.ok(Array.isArray(callsData.calls) && callsData.calls.length >= 1, '/api/calls 应返回调用记录');
+      assert.ok(callsData.calls[0].ok && callsData.calls.some((c) => c.result.includes('你好')), 'CALL 记录应含真实译文');
+      ok('/api/calls?limit=10 返回 provider.log 里的真实调用（含耗时/译文）');
+
+      const mockBefore = mockRequests.length;
+      const testRes = await fetch(`http://127.0.0.1:${P}/api/test`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ service: { baseUrl: `http://127.0.0.1:${port}/v1`, model: 'draft-model', apiKey: 'draft-key' } }),
+      });
+      const testData = await testRes.json();
+      assert.equal(testData.ok, true, '草稿配置测试应通过: ' + JSON.stringify(testData));
+      assert.match(testData.message, /你好，世界/);
+      assert.ok(testData.ms >= 0);
+      assert.equal(mockRequests.at(-1).body.model, 'draft-model', '测试应使用草稿模型');
+      assert.equal(mockRequests.at(-1).auth, 'Bearer draft-key', '测试应使用草稿 key');
+      assert.equal(mockRequests.length, mockBefore + 1);
+      ok('/api/test 用草稿配置实测连接（ms + 译文）');
+
+      const trRes = await fetch(`http://127.0.0.1:${P}/api/translate`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ text: 'Hello', target: 'zh-Hans' }),
+      });
+      const trText = await trRes.text();
+      assert.match(trText, /event: done/);
+      assert.match(trText, /你好，世界/);
+      ok('/api/translate 流式 SSE 翻译（岛「翻译」页）');
+
+      const stData = await (await fetch(`http://127.0.0.1:${P}/api/state`)).json();
+      assert.equal(stData.state.patch.total, 7);
+      assert.equal(stData.state.muyu.version, '2.2.2');
+      ok('/api/state 返回完整状态');
+    } finally {
+      try { child.kill(); } catch {}
+    }
+  }
+
+  log(`\n全部通过：${passed} 项 ✓`);
+} finally {
+  try { mock.close(); } catch {}
+  for (const [k, v] of Object.entries(savedEnv)) {
+    if (v === undefined) delete process.env[k]; else process.env[k] = v;
+  }
+  try { fs.rmSync(tmp, { recursive: true, force: true }); } catch {}
+}

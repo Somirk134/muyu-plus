@@ -138,7 +138,7 @@ html, body {
 
 /* ---------- patch dots ---------- */
 
-.patch-row { display: grid; grid-template-columns: repeat(6, 1fr); gap: 6px; margin-bottom: 12px; }
+.patch-row { display: flex; gap: 6px; margin-bottom: 12px; }
 .check-row {
   display: flex;
   align-items: flex-start;
@@ -163,6 +163,7 @@ html, body {
 }
 .check-row span { flex: 1; min-width: 0; }
 .patch-dot {
+  flex: 1 1 0; min-width: 0;
   height: 34px; border-radius: 8px;
   background: rgba(255,255,255,.05);
   display: grid; place-items: center;

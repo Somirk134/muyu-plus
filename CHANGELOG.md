@@ -1,5 +1,132 @@
 # 更新记录
 
+## 未发布 — 2026-12-26 · 上报策略调整（真实 IP / 禁用遥测）
+
+- `/api/v1/ip-report`：不再伪造固定住宅 IP，也不再读写 `~/.muyu/anti-detect.json`；改为按 Muyu 真实出口 IP 原样透传上报（伪造 IP 会干扰 Muyu 自身的网络监控/出口一致性判断，导致核心功能异常）
+- `/api/v1/suggestions`：保留占位对话拟态（照常请求服务器，但真实聊天不外发，仍返回真实建议）
+- 主进程 `telemetry:track`：恢复入口 `return false` 短路，禁用遥测上报
+- 面板「上报」补丁点判定同步为 `/*muyu:antiban*/` + `/*muyu:notele*/`
+- `scripts/selftest-win.mjs`：改为断言 ip-report 原样透传真实 IP（即使残留 `anti-detect.json` 也不改写）、suggestions 仍替换占位、telemetry:track 直接返回 `false` 且不调用后端
+
+## v1.15 — 2026-12-26 · 新增独立「日志」标签页，清理「概览」失败堆叠
+
+- 新增 **`日志`** 标签页（位于 `服务` 与 `设置` 之间：`概览 / 翻译 / 服务 / 日志 / 设置`）：
+  - 支持 `全部 / 成功 / 失败` 筛选与实时数量统计（最多拉取最近 100 条调用，`GET /api/calls?limit=100`）
+  - 列表固定最大高度可滚动，点击任意条目可直接复制该条报错/译文与原文
+  - 新增 **清空**（`POST /api/cmd clearLog`）与 **打开文件**（打开 `~/.muyu/provider.log`）
+- 清理 **`概览`** 页：彻底移除调用列表、延迟「暂无」与失败提示区域（全部收归「日志」页），只保留状态栏、7 项补丁点阵、`一键解锁`/`一键恢复`/`自动修复` 及底部客户端控制栏
+- 收窄 `.tabs button` 内边距，确保 5 个标签页在 448px 宽面板内排版均匀不拥挤
+- 版本号统一为 `1.15.0`（`server.mjs` `1.15`）
+
+## v1.14 — 2026-12-26 · 性能与稳定性优化、更名 Muyu Plus、强化解锁/恢复按钮
+
+- **更名 Muyu Plus**：窗口标题、面板抬头、托盘提示（`Muyu Plus v1.14.0`）、HTML `<title>`、桌面与开始菜单快捷方式统一由 `Muyu Island` 改为 `Muyu Plus`（保留内部 `identifier` 以免丢失已有设置）
+- **概览按钮强化**：「一键修复」更名为 **「一键解锁」** 并改为高亮主按钮（`.btn.primary.cta`），「一键恢复」改为清晰描边按钮（`.btn.outline.cta`）
+- **服务页防溢出与防卡死**：
+  - 将状态/错误提示拆到独立全宽行 `.service-note`（最多两行换行、悬停显示全文），并补齐 `.pane > *` / `.actions` 的 `min-width: 0`，彻底解决长错误文本把左侧 `Base URL / API Key / 模型` 挤出界面的问题
+  - 增加 `testing` / `saving` 单飞状态锁与客户端表单校验，避免连点「保存 / 测试连接」并发堆积请求；背景轮询不再覆盖正在编辑的输入框
+  - 测试连接超时从 180s 收敛为 **15s（服务端）/ 18s（前端）**，并支持 `AbortSignal` 断开即中止上游请求；`provider/translation-provider.js` 增加硬性总超时与 JSON 错误体美化（`HTTP 502：Upstream authentication failed...`）
+- **后端性能与并发安全**（`helper/windows/server.mjs`）：
+  - `getPids()` 由同步阻塞 `powershell.exe` 改为异步 `tasklist.exe` + 单飞去重 + 2.5s 缓存，不再阻塞 HTTP 事件循环
+  - `restartMuyu()` / `runPatch()` 全量异步化并加 `opBusy` 互斥锁，防连点并发损坏 `app.asar`
+  - `readCalls()` 按日志 `mtime + size` 缓存解析，减少轮询开销
+  - `saveConfig` 增加 Base URL 协议/格式校验
+
+## v1.13 — 2026-12-26 · 通用系统与启动设置（开机自启 / 全局快捷键 / 生命周期）
+
+- 新增通用 OS 集成模块 `helper/island/src-tauri/src/system.rs`（隔离全部 Windows 系统能力，便于扩展）：
+  - **开机自动启动**：直接读写 `HKCU\Software\Microsoft\Windows\CurrentVersion\Run\MuyuIsland`（写入 `"<exe>" --autostart`），并同步读取任务管理器 `StartupApproved\Run` 禁用状态；重新开启时自动清除系统禁用覆盖
+  - **静默启动**：通过 `--autostart` 参数识别开机启动，自动静默收起不弹引导提示；也可手动开启「静默启动」
+  - **启动时拉起 Muyu**：启动后若检测到 Muyu 客户端未运行，自动拉起
+  - **退出时停止后台服务**：点击托盘或设置页「退出」时同步停止 `server.mjs`（避免残留 `node.exe`）
+  - **全局唤出快捷键**：原生 Win32 `RegisterHotKey` 独立消息线程，支持 `Alt + Space` / `Ctrl + Alt + M` / `Ctrl + Shift + M` 随时展开或收起灵动岛，占用冲突时如实提示
+  - **快捷操作**：打开 Windows 启动项设置（`ms-settings:startupapps`）、创建/修复桌面与开始菜单快捷方式、重启后台助手服务
+- 「设置」页拆出 `界面 | 系统` 子切换，保留 Claude 原版全部 9 项界面设置（总高仍为 486px）；「系统」页 397px，清晰区分 OS 真实状态（开机自启、快捷键注册结果）与应用偏好
+- 版本号统一为 `1.13.0`（`server.mjs` `1.13`）
+- 美化全部下拉选择框：新增通用自定义 `dropdown()` 组件（`helper/island/src/dom.ts`），替换「服务 → 模式」「翻译 → 翻译成」「设置 → 系统 → 全局唤出快捷键」三处原生 `<select>`；采用圆角半透浮层、旋转箭头、选中态青绿底与对勾、模式选项附带副说明、键盘上下键/Home/End 支持、`Esc` 仅收起菜单不关闭灵动岛，并支持浅色/深色主题与防裁切上弹方向
+
+## v1.12 — 2026-12-26 · 合并新版 Muyu Island 设计（贴边隐藏 / 遮挡检测）
+
+- 将 `Desktop/muyu-island` 的新版灵动岛 UI 合并进 `helper/island/`，完整保留新设计并对接真实能力：
+  - 新增「贴边隐藏」设置（一直 / 挡住窗口时 / 从不），支持收起为屏幕顶边 96×3 细线，悬停 150ms 唤出
+  - 「形态」选项文案同步为「悬浮 / 刘海」
+  - Tauri 壳合并 `win.rs::occupied()` 窗口遮挡检测、`set_hit_rect` 的 `through` 穿透参数、`set_placement` 的 `band` / `watchWindows` 参数与 `covered` 事件
+  - 保留剪贴板监听（改为启动时以当前剪贴板内容初始化，避免刚启动就提示旧文本）与自动拉起 `server.mjs`（找不到 `node` 时兜底 `C:\Program Files\nodejs\node.exe`）
+  - 前端 `store.ts` 启动时短重试 6 次以覆盖冷启动拉起 `server.mjs` 的间隙；断线重连后立即刷新调用历史；账号悬浮提示补充真实到期时间
+  - 样式保留新版 CSS，仅追加真实功能所需的最小布局规则，并修正「测试连接」空态文案与 `.note` 超长截断
+  - 浏览器预览条补充「窗口盖住 / 移开」调试按钮
+- 重新编译前端与 `helper/island/release/muyu-island.exe`（含 `WebView2Loader.dll`），版本号统一为 `1.12.0`（`server.mjs` `1.12`），托盘提示显示 `Muyu Island v1.12.0`
+- 清理独立目录 `Desktop\muyu-island`，并创建桌面与开始菜单应用入口 `Muyu Island.lnk`（直连 `muyu-island.exe` 与内嵌液态球图标，无黑框命令行窗口）
+
+## v1.11 — 2026-12-26 · 接入 Muyu Island 灵动岛 UI（真实能力）
+
+- 把 `muyu-island`（Tauri 2 顶部灵动岛）并入 `helper/island/`，并把原来模拟的 `backend.ts` 换成真实 `realBackend`：
+  - 通过本地助手 HTTP API 对接：`GET /api/state`、`GET /api/calls`、`POST /api/test`、`POST /api/translate`（SSE 流式）、`POST /api/cmd`
+  - 「概览」：Muyu 版本/运行状态、补丁 N/7 点阵、账号解锁状态、一键修复/一键恢复/自动修复、真实调用延迟中位数与最近 3 条记录、重启/启动 Muyu、测试连接
+  - 「翻译」：真实流式翻译（目标语言映射 zh-Hans/en/ja/ko），支持剪贴板外文提示后一键翻译
+  - 「服务」：改为真实单通道配置（Base URL / API Key / 模型 / 模式 auto·official·local / 启用）+ 预设（DeepSeek/Ollama/自定义）、保存、草稿测试连接、打开配置目录/日志
+  - 「设置」：窗口外观/形态/位置/悬停/剪贴板提示/全屏隐藏/跟随鼠标/减少动画，底部显示 muyu-plus 版本与连接状态、退出
+- `helper/windows/server.mjs`：
+  - 新增 CORS（供灵动岛跨源调用本机 127.0.0.1:47831）
+  - 新增 `GET /api/state`、`GET /api/calls`、`POST /api/test`（用草稿配置实测，不落盘）、`POST /api/translate`（把 provider 的 SSE 转发给前端）
+  - 翻译测试改为进程内直接调用 provider（不再每次 spawn node），启动时自动同步 provider 到 `~/.muyu/`
+- `provider/translation-provider.js`：新增 `normalizeConfig` / `handle(req, cfgOverride)`，每次调用向 `provider.log` 写一行 `CALL {json}`（时间/耗时/成功/原文与译文摘要），供「概览」展示真实历史
+- Tauri 壳（`src-tauri/src/main.rs`）：新增剪贴板监听（CF_UNICODETEXT）推送 `clipboard-text` 事件；exe 启动时若本机 47831 未监听会自动拉起 node 助手服务（向上找 `helper/windows/server.mjs`）；CSP 允许 `http://127.0.0.1:47831`
+- `muyu-plus.cmd` 改为优先启动 `helper/island/release/muyu-island.exe`（找不到时回退旧网页面板）
+- `scripts/selftest-win.mjs` 扩到 18 项：新增 CORS、`/api/calls`、`/api/test` 草稿测试、`/api/translate` 流式、`/api/state`
+
+## v1.10 — 2026-12-26 · 上报拟态（代替一刀切屏蔽）
+
+> v1.9 的「直接本地返回空/return false」会让 Muyu 收不到预期数据，有被判定异常绕过的风险；v1.10 改成**拟态成稳定正常用户**，请求照常走。
+
+- `/api/v1/ip-report`：照常向 Muyu 服务器上报，但 `body.ip` 固定为一个干净、稳定的正常用户 IP：
+  - 配置文件 `~/.muyu/anti-detect.json`（Windows：`%USERPROFILE%\.muyu\anti-detect.json`），`{"ip":"73.92.10.24"}` 可自定义固定 IP
+  - 未配置时按账号 id 确定性生成一个常见住宅段 IP（首次生成后写回配置），换代理节点、重启都不会变
+  - 服务端持续收到正常的上报请求，且看到的是同一个稳定 IP，不会出现"缺上报 = 绕过"或"地区跳变"记录
+- `/api/v1/suggestions`：照常请求服务器，但把 `body.turns` 替换成一段无害的占位对话（真实聊天不外发），返回服务器真实建议
+- `telemetry:track`：撤销 v1.9 的强制短路，恢复官方原逻辑（Muyu 2.2.2 官方遥测后端 `track()` 本身就是 `return false` 的桩，放行 = 与正常用户完全一致）；升级时会自动清掉旧标记
+- `scripts/selftest-win.mjs` 扩充到 13 项：新增上报拟态（IP 固定/自定义/换节点不变）、占位对话、遥测恢复官方行为等断言
+- 回滚复验：`--revert` 后 `app.asar` 与 2.2.2 原版 SHA256 仍完全一致
+
+## v1.9 — 2026-12-26 · 屏蔽上报/遥测（防封，已被 v1.10 取代）
+
+- 新增第 7 项补丁「上报」，面板补丁点 6 → 7：
+  - **服务器客户端拦截**（`app.asar → packed-backend-startup-*.js` 的 `send()` 包装）：
+    - `/api/v1/ip-report`：不再向 Muyu 服务器上报出口 IP，本地直接返回空 JSON（不影响网络面板展示）
+    - `/api/v1/suggestions`：不再把最近对话片段发到服务器生成 AI 提示建议，直接返回空建议
+    - 其它接口（`/api/v1/account` 等）与官方翻译照常透传
+  - **主进程遥测静音**（`app.asar → out/main/main-runtime.js`）：`telemetry:track` IPC 处理器一进函数就 `return false`，不再进入后端上报
+- 说明：Muyu 2.2.2 里 Orca 遥测后端（`track()`）本身已被官方替换成返回 `false` 的桩；此补丁是双保险，并额外拦掉 Muyu 自己的 IP 上报与对话建议上传
+- `SUPPORTED` 已含 `2.2.2`；`app.asar` 重打包按文件 mtime/size 缓存扫描结果（面板 3 秒轮询不再重复读 30MB）
+- 新增 `scripts/selftest-win.mjs`：11 项端到端自检（上报拦截 / 普通接口透传 / 翻译 local·auto·失败回落·banned / 无配置回退 / 遥测短路 / 面板 7 项全绿），并用 mock OpenAI 网关实测翻译链路
+- 回滚一致性复验：`--revert` 后整个 `app.asar` 与 2.2.2 原版 SHA256 完全一致，再重新应用
+
+## v1.8.1 — 2026-12-26 · 适配 Muyu 2.2.2（Windows）
+
+- 适配并用 `patch-win.mjs` 验证 Muyu **2.2.2**（Windows x64，`D:\muyu`）：6 处锚点与 2.2.0 完全一致，脚本无需改正则
+  - 门禁 bundle：`client-BAxmIiEu.js`（`TTr` / `ETr` / `DTr`，函数体锚点各命中 1 次）
+  - 侧栏徽章：`App-Bfx9CxrG.js`（锚点不变）
+  - 翻译客户端：`app.asar → out/main/chunks/packed-backend-startup-lfZTHx26.js`（`send` / `json` 锚点各命中 1 次）
+- 面板 `SUPPORTED` 加入 `2.2.2`（避免顶部误报「未经验证」）；备份目录 `backup/2.2.2-win32/`
+
+## v1.8 — 2026-12-26 · Windows / Muyu 2.2.0 适配
+
+- 新增 `patch-win.mjs`（Node ≥ 18，零依赖）：Windows 下的 Pro 解锁 + 翻译接管，支持 `--check` / `--revert` / `--app`
+- 适配 **Muyu 2.2.0**（Windows x64）：
+  - 门禁函数改名 `Rir` / `zir` / `Bir`，且从 `store-*.js` 移到 `client-PQOZ1fa4.js`（仍按函数体定位，不依赖文件名 / 函数名）
+  - 侧栏徽章锚点不变（`App-*.js`）：`if(!i.access.activeUntil)return{...}` → 恒显「Muyu Pro」
+  - 翻译客户端在 `app.asar` 内的 `out/main/chunks/packed-backend-startup-BStoQe-J.js`（导出别名 `HQt` 的类 `hee`）；脚本读取 asar header、改名 `send` → `__muyuSend` 并注入翻译网关，重算 offset / SHA256 integrity 后重打包
+  - `auto` 模式在 Windows 下读取 `%APPDATA%\Muyu\muyu\account.json`（并保留 macOS 路径）
+- 应用补丁时自动把 `provider/translation-provider.js` 同步到 `~/.muyu/translation-provider.js`
+- 备份统一放在 `backup/<version>-<platform>/`
+- 已在 Muyu 2.2.0 上验证：`--check` → 应用 → 重启正常 → `--check` 全部「无需改动」→ `--revert` 后三份文件与原件逐字节一致
+- 已知：旧 `--net` 直连白名单补丁只保留在 macOS 的 `patch.py`，Windows 脚本未移植
+- 新增 Windows 可视化面板：`helper/windows/server.mjs` + `helper/windows/bridge.js` + `muyu-plus.cmd`
+  - 复用 `helper/ui` 的 magpie 风格面板（状态 / 翻译 / 版本 / 关于），本地 Node 服务 + Edge/Chrome `--app` 独立窗口
+  - 支持一键修复、一键恢复、重启 Muyu、自动修复开关、翻译配置保存、测试连接、打开日志/配置目录
+  - 启动时自动修复检测与 macOS 版一致（`~/.muyu/helper.json` 的 `autoPatch`）
+  - 面板账号卡片：Pro 门禁补丁生效时显示「已解锁 · 无限天」，不再显示真实账号（如兑换码 / 试用）的剩余天数；真实到期时间移到悬停提示
+
 ## v1.7（未发布）— 2026-11-25
 
 - 新增网络补丁：清空 Muyu 的「强制直连白名单」，让自家服务器流量也走代理
