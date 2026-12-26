@@ -1,108 +1,127 @@
-# muyu-plus
+<div align="center">
 
-Muyu（macOS）本地增强工具：**Pro 解锁 + 翻译接管 + 一键修复**，带菜单栏 App。
+<img src="helper/island/src-tauri/icons/source.png" alt="Muyu Plus Icon" width="84" />
 
-![面板](docs/images/panel.png)
+# Muyu Plus
 
-> 适配 Muyu **2.0.4**（同时兼容 2.0.1 / 2.0.3）。按内容特征定位文件、按正则匹配锚点。
-> 默认会自动修复：Muyu 小版本更新后助手启动 / Muyu 重启即可，不必再点「一键修复」。
+**Muyu 本地增强工具 —— Pro 解锁 · 翻译接管与缓存 · 遥测禁传 · 桌面灵动岛**
+
+[![Version](https://img.shields.io/badge/version-v1.15.0-13796d?style=flat-square)](CHANGELOG.md)
+[![Muyu](https://img.shields.io/badge/Muyu-2.2.2%20%7C%202.2.0%20%7C%202.0.x-3a7069?style=flat-square)](docs/COMPAT.md)
+[![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20macOS-555?style=flat-square)](#-快速开始)
+[![Node](https://img.shields.io/badge/Node.js-%E2%89%A518-339933?style=flat-square)](#-windowscli-与自检)
+[![License](https://img.shields.io/badge/license-MIT-blue?style=flat-square)](LICENSE)
+
+[核心特性](#-核心特性) · [兼容性](#-兼容性) · [快速开始](#-快速开始) · [翻译配置](#-翻译配置与优化) · [本地 API](#-本地助手-api) · [常见问题](#-常见问题) · [更新记录](CHANGELOG.md)
+
+</div>
 
 ---
 
-## 它做什么
+**Muyu Plus** 为 Muyu 桌面端提供本地增强能力：在 **Windows** 上配备基于 Tauri 2 构建的顶部灵动岛桌面应用（无控制台黑框、贴边隐藏、窗口遮挡检测、开机自启、全局快捷键），在 **macOS** 上配备原生菜单栏助手 App，同时提供零依赖 CLI 补丁脚本与可回滚备份。
 
-| 功能 | 说明 |
+> 默认开启**自动修复**：Muyu 更新后会自动检测并提示/重新应用补丁；执行「一键恢复」可逐字节还原官方原版。
+
+---
+
+## 核心特性
+
+| 模块 | 说明 |
 |---|---|
-| **Pro 解锁** | 把渲染层的 4 处门禁判定改为恒真：账号可用判定、Pro 判定、入口守卫、侧栏徽章 |
-| **翻译接管** | 拦截 `/api/v1/translations`，可改走任意 OpenAI 兼容接口 |
-| **屏蔽上报** | `/api/v1/ip-report` 按真实出口 IP 原样上报；`/api/v1/suggestions` 照常请求但对话换成无害占位；主进程 `telemetry:track` 直接短接（禁用遥测） |
-| **通道策略** | `auto`：官方 Pro 有效时优先官方，失效/失败自动回落本地；也可强制官方或本地 |
-| **一键修复** | 菜单栏点一下：打补丁 + 重启 Muyu（默认开启**自动修复**，Muyu 更新后无需手动点） |
-| **一键恢复** | 撤销所有补丁，还原官方原版 |
-| **版本检测** | 自动读取 Muyu 版本；未验证版本会在顶部显示黄色警告 |
-| **应用内更新** | 从 Gitee Releases 检查新版并一键更新 |
-| **可视化面板** | magpie 风格：状态 / 翻译 / 关于 三个标签页 |
+| **Pro 解锁** | 将渲染层 3 处门禁函数（账号可用 / Pro 判定 / 入口守卫）改为恒真，侧栏徽章恒显「Muyu Pro」 |
+| **翻译接管** | 拦截 `/api/v1/translations`，可改走任意 OpenAI 兼容网关（DeepSeek / Ollama / OpenAI / 中转站等） |
+| **通道策略** | `auto`（官方 Pro 有效时优先官方，失败/失效/封禁自动回落本地）/ `official` / `local` |
+| **翻译性能优化** | LRU 缓存（内存 + 磁盘，500 条 / 7 天 TTL）、并发去重（single-flight）、HTTP/HTTPS keep-alive 连接池与 `ECONNRESET`/`EPIPE` 重试、纯数字/符号与同语种安全短路 |
+| **上报与遥测策略** | Windows 下 `ip-report` 按真实出口 IP 原样透传；`suggestions` 照常请求但以无害占位对话代替真实聊天；主进程 `telemetry:track` 入口直接短路禁用遥测 |
+| **桌面灵动岛（Win）** | Tauri 2 顶部悬浮/刘海胶囊：贴边 96×3 细线隐藏、悬停 150ms 唤出、全屏自动隐藏、窗口遮挡检测、剪贴板外文提示翻译、开机自启、全局快捷键、独立日志页 |
+| **安全与回滚** | 首次修改自动备份至 `backup/<版本>-<平台>/`；`--revert` 后文件 SHA256 与官方原版一致；服务端 `opBusy` 互斥锁防连点并发损坏 `app.asar` |
+| **端到端自检** | `scripts/selftest-win.mjs` 内置 mock OpenAI 网关与临时 `HOME`，19 项只读断言覆盖补丁逻辑、缓存、并发去重、短路、遥测与本地 API |
 
-**不碰**：`app.asar` 本体（改的都是 `app.asar.unpacked` 下的文件，不触发 `ElectronAsarIntegrity` 校验，也不需要重新签名）。
+---
+
+## 兼容性
+
+| 平台 | Muyu 版本 | 补丁工具 | 状态 |
+|---|---|---|---|
+| Windows x64 | **2.2.2** | `patch-win.mjs` + **Muyu Plus** 灵动岛 | ✅ 已验证 |
+| Windows x64 | **2.2.0** | `patch-win.mjs` + **Muyu Plus** 灵动岛 | ✅ 已验证 |
+| macOS arm64 | **2.0.1 – 2.0.5** | `patch.py` + `Muyu 助手.app` | ✅ 已验证 |
+| 其他 2.0.x | 2.0.x | 按函数体特征与正则匹配，不依赖构建 hash | ⚠️ 大概率可用 |
+
+详细锚点与文件差异见 [docs/COMPAT.md](docs/COMPAT.md)。
 
 ---
 
 ## 快速开始
 
-### 方式一：下载 App（推荐）
+### Windows（推荐：Muyu Plus 桌面应用）
 
-1. 到 [Releases](https://gitee.com/lancemorii-git/muyu-plus/releases) 下载 `MuyuHelper-<版本>.zip`
-2. 解压，把 `Muyu 助手.app` 拖到 `/Applications`
-3. 双击打开 → 菜单栏出现「沐」
-4. 右键（或左键）点「沐」→ **一键修复**
+前提：安装 [Node.js ≥ 18](https://nodejs.org/)（后台本地助手服务与补丁脚本零第三方依赖）。
 
-> 首次打开若提示"无法验证开发者"：右键 App → 打开 → 仍要打开。
-> 因为 App 是本地 ad-hoc 签名，没有 Apple 公证。
+1. 直接双击桌面或开始菜单中的 **Muyu Plus** 图标（指向 `helper/island/release/muyu-island.exe`，内嵌液态球图标、无黑框窗口；`muyu-plus.cmd` 作为备用入口，优先启动 exe，缺失时回退旧网页面板）。
+2. 启动后图标驻留**系统托盘**（不占任务栏）。默认开启「贴边隐藏：一直」，空闲时收起为屏幕顶边正中的 **96×3 青绿细线**，将鼠标移至顶边正中停留 **150ms** 即可唤出。
+3. 首次使用或 Muyu 更新后，展开 **概览** 页点击 **一键解锁** 即可。
 
-### 方式二：从源码构建
+灵动岛共五个页面：
+
+| 页面 | 功能 |
+|---|---|
+| **概览** | Muyu 版本与进程状态、7 项补丁点阵（`kW / Pro / AW / 徽章 / send / 翻译 / 上报`）、账号解锁状态、**一键解锁** / **一键恢复** / 自动修复、重启或启动 Muyu、测试连接 |
+| **翻译** | 真实流式翻译（支持 `zh-Hans / en / ja / ko`，`Ctrl+Enter` 发送），支持复制外文后胶囊一键唤起翻译 |
+| **服务** | 单通道配置（`Base URL / API Key / 模型 / 模式 / 启用`）、DeepSeek / Ollama / 自定义预设、表单校验、15s 快速草稿测试（不落盘、强制 `noCache`）、打开配置目录/日志 |
+| **日志** | 集中展示最近 100 条翻译与测试调用；支持 `全部 / 成功 / 失败` 筛选与计数、点击行复制原文与结果/报错、一键清空、打开原始日志文件 |
+| **设置** | **界面**：跟随系统/深/浅色、悬浮/刘海、贴边隐藏（一直 / 挡住窗口时 / 从不）、左/中/右、悬停展开、剪贴板提示、全屏隐藏、跟随鼠标屏幕、减少动画。<br>**系统**：开机自动启动（实时读取 `HKCU\...\Run` 与任务管理器 `StartupApproved`）、静默启动、启动时拉起 Muyu、退出时停止后台服务、全局唤出快捷键（`Alt+Space / Ctrl+Alt+M / Ctrl+Shift+M`）、打开 Windows 启动项设置、创建/修复快捷方式、重启后台服务 |
+
+> 灵动岛仅通过 `http://127.0.0.1:47831` 与本地助手服务通信；若服务尚未运行，exe 启动时会自动在后台无窗口拉起 `helper/windows/server.mjs`。旧版网页面板仍保留在 `helper/ui/`，可通过 `node helper\windows\server.mjs --open` 打开。
+
+### Windows（CLI 与自检）
+
+```powershell
+node patch-win.mjs                    # 应用补丁（Pro 解锁 + 翻译接管 + 上报策略），并同步网关脚本到 ~/.muyu/
+node patch-win.mjs --check            # 只检查补丁状态（不改动任何文件）
+node patch-win.mjs --revert           # 回滚到备份的官方原版
+node patch-win.mjs --app "D:\muyu"    # 手动指定 Muyu 安装目录
+node scripts\selftest-win.mjs         # 运行 19 项只读端到端自检（内置 mock 网关）
+```
+
+> 应用或回滚后需**重启 Muyu** 生效（CLI 脚本不会强杀进程；面板上的「一键解锁 / 一键恢复」会自动重启）。
+
+### Windows（从源码构建灵动岛）
+
+```powershell
+cd helper\island
+npm install
+npm run build                  # tsc --noEmit && vite build
+npx tauri build --no-bundle    # 生成 release/muyu-island.exe
+```
+
+- 使用 `windows-gnu` 工具链构建时，`WebView2Loader.dll` **必须**与 `muyu-island.exe` 位于同一目录。
+- 若构建目录被沙箱工具打上了 `Low Mandatory Level` 标签，请将 `helper\island\release\` 及其文件恢复为 `Medium` 完整性级别（详见 [常见问题](#-常见问题)）。
+
+### macOS（菜单栏 App / CLI）
+
+<p align="center">
+  <img src="docs/images/panel.png" alt="Muyu Plus macOS 面板" width="520" />
+</p>
 
 ```bash
-git clone https://gitee.com/lancemorii-git/muyu-plus.git
-cd muyu-plus
+# 方式一：源码构建菜单栏 App
 ./helper/build.sh              # 生成 dist/Muyu 助手.app
 open "dist/Muyu 助手.app"
+
+# 方式二：只用脚本
+python3 patch.py               # 打补丁（之后手动重启 Muyu）
+python3 patch.py --check       # 检查状态
+python3 patch.py --revert      # 回滚
 ```
 
-### 方式三：只用脚本
-
-```bash
-python3 patch.py            # 打补丁（之后手动重启 Muyu）
-python3 patch.py --check    # 只检查状态
-python3 patch.py --revert   # 回滚
-```
+> 首次打开若提示「无法验证开发者」，右键 App → 打开 → 仍要打开（本地 ad-hoc 签名，未做 Apple 公证）。
 
 ---
 
-### 方式四：Windows（Muyu 2.2.0 / 2.2.2，CLI）
+## 翻译配置与优化
 
-> Windows 下没有菜单栏 App（`helper/` 是 macOS Swift 程序）；使用 `patch-win.mjs`，只需 Node.js ≥ 18，零第三方依赖。
-
-**可视化面板（Windows）**：直接打开桌面或开始菜单的 **Muyu Plus** 应用图标（直连 `helper/island/release/muyu-island.exe`，内嵌图标、无命令行窗口）；也可运行 `muyu-plus.cmd`（同样优先启动 `muyu-island.exe`，找不到 exe 时回退旧网页面板），或：
-
-```powershell
-node helper\windows\server.mjs --open   # 旧网页面板
-node helper\windows\server.mjs          # 只起助手服务（灵动岛 exe 会自动连接 127.0.0.1:47831）
-```
-
-**灵动岛（Muyu Plus）**：Tauri 2 顶部悬浮胶囊，五个页面：
-
-- **概览**：Muyu 版本/进程状态、补丁 7 项点阵、账号解锁状态、一键解锁 / 一键恢复 / 自动修复、重启 Muyu、测试连接
-- **翻译**：真实流式翻译（走当前翻译通道配置），支持复制外文后胶囊提示「翻译刚复制的内容？」
-- **服务**：翻译通道配置（Base URL / API Key / 模型 / 模式 auto·official·local / 启用），DeepSeek / Ollama / 自定义预设，保存、草稿测试连接、打开配置目录/日志
-- **日志**：集中展示最近 100 条翻译与测试调用，支持全部/成功/失败筛选、点击复制、一键清空、打开日志文件
-- **设置**：分「界面」与「系统」两组——「界面」为深/浅色、悬浮/刘海、贴边隐藏（一直 / 挡住窗口时 / 从不）、左中右、悬停展开、剪贴板提示、全屏隐藏、跟随鼠标、减少动画；「系统」为开机自动启动（同步任务管理器状态）、静默启动、启动时拉起 Muyu、退出时停止后台服务、全局唤出快捷键（`Alt+Space` / `Ctrl+Alt+M` / `Ctrl+Shift+M`）、打开启动项设置、创建/修复快捷方式、重启后台服务
-
-源码在 `helper/island/`（前端 `npm run build`，Tauri exe 用现有工具链编译到 `helper/island/release/`）。
-灵动岛通过本机助手服务（`http://127.0.0.1:47831`，仅监听本机）读写状态；直接双击 exe 时若服务未运行会自动在后台拉起 node 服务。
-旧网页面板（状态 / 翻译 / 版本 / 关于）仍保留在 `helper/ui/`，`node helper\windows\server.mjs --open` 可打开。
-
-**命令行方式**：
-
-```powershell
-cd muyu-plus
-node patch-win.mjs                    # 打补丁（Pro 解锁 + 翻译接管 + 屏蔽上报），并安装翻译网关到 ~/.muyu/
-node patch-win.mjs --check            # 只检查状态
-node patch-win.mjs --revert           # 回滚
-node patch-win.mjs --app "D:\muyu"    # 手动指定安装目录（默认会找 D:\muyu 等常见位置）
-node scripts\selftest-win.mjs         # 自检：用 mock 网关实测上报屏蔽/翻译/遥测/面板（只读）
-```
-
-- 改的是 `resources/app.asar.unpacked` 下的渲染层文件，以及 `resources/app.asar` 内的
-  `out/main/chunks/packed-backend-startup-*.js`（会重打包 asar，并更新 header / offset / integrity）。
-- 备份在 `backup/<版本>-win32/`：`app.asar.orig`、`client-*.js.orig`、`App-*.js.orig`。
-- 打完后**重启 Muyu** 生效（脚本不会自动重启 Muyu）。
-- 旧版 `--net` 网络补丁只存在于 `patch.py`（macOS），`patch-win.mjs` 未移植。
-
----
-
-## 翻译配置
-
-配置文件：`~/.muyu/translation-provider.json`（Windows 即 `%USERPROFILE%\.muyu\translation-provider.json`）
+配置文件路径：`~/.muyu/translation-provider.json`（Windows：`%USERPROFILE%\.muyu\translation-provider.json`）
 
 ```json
 {
@@ -118,102 +137,145 @@ node scripts\selftest-win.mjs         # 自检：用 mock 网关实测上报屏�
 
 | `mode` | 行为 |
 |---|---|
-| `auto` | 官方 Pro 有效 → 先走官方；官方失败或 Pro 过期 → 自动用本地 |
-| `official` | 永远走官方 |
-| `local` | 永远走本地 |
+| `auto` | 官方 Pro 有效 → 优先走官方；官方失败、过期或账号被封 → 自动回落本地网关 |
+| `official` | 始终走官方通道 |
+| `local` | 始终走本地 OpenAI 兼容网关 |
 
-`baseUrl` 会自动补 `/chat/completions`，填 `.../v1`、`.../v1/` 或完整地址都行。
+- `baseUrl` 会自动补全 `/v1/chat/completions`（填域名、`/v1` 或完整地址均可）。
+- 支持任意 OpenAI 兼容接口：DeepSeek、OpenAI、Kimi、智谱、Gemini（兼容端点）、Ollama、LM Studio 及各类中转站。
+- 日志文件：`~/.muyu/provider.log`；缓存文件：`~/.muyu/translation-cache.json`。
 
-支持任何 OpenAI 兼容服务：OpenAI、DeepSeek、Kimi、智谱、Gemini(OpenAI 兼容)、
-Ollama、LM Studio、各类中转站。
+**内置性能优化**（位于 `provider/translation-provider.js`，对 Muyu 本体和灵动岛「翻译」页同时生效）：
 
-日志：`~/.muyu/provider.log`（每次调用都有记录，便于排查）
+- **LRU 翻译缓存**：内存 + 磁盘持久化（上限 **500 条 / 7 天 TTL**，单条 > 4000 字符不缓存），缓存键按 `baseUrl + model + source + target + purpose + text + context` 隔离，命中时毫秒级返回且跨 `require.cache` 重载保留；**只缓存成功结果**，「测试连接」强制 `noCache: true` 确保每次真实探测。
+- **并发去重（single-flight）**：相同原文并发到达时只发 1 次上游请求，并向所有等待方同步推送流式片段。
+- **keep-alive 连接池**：模块级复用 HTTP/HTTPS 连接，减少重复 TLS 握手；陈旧连接触发 `ECONNRESET` / `EPIPE` 且尚未吐出内容时自动重试 1 次。
+- **安全短路**：空文本、纯数字/符号/标点、或显式 `source === target` 直接原样返回，跳过上游调用。
+- **错误美化与超时保护**：自动提取 JSON 错误体中的 `error.message`（如 `HTTP 502：Upstream authentication failed...`）；配备硬性总超时与 `AbortSignal`，避免慢速滴流挂死。
+
+---
+
+## 本地助手 API
+
+`helper/windows/server.mjs` 仅绑定 `127.0.0.1:47831`（带 CORS，供 Tauri WebView 与浏览器预览调用）：
+
+| 接口 | 说明 |
+|---|---|
+| `GET /api/ping` | 探活，返回 `{ app, version }` |
+| `GET /api/state` | 完整状态（Muyu 版本/运行态、补丁 items、账号、配置、autoPatch、自版本） |
+| `GET /api/calls?limit=100` | 解析 `provider.log` 的 `CALL` 记录（`limit` 范围 `1..200`，按 `mtime + size` 缓存） |
+| `POST /api/test` | 使用草稿配置实测连接（15s 超时、不落盘、`noCache: true`），客户端断开即中止上游 |
+| `POST /api/translate` | 流式 SSE 翻译，转发 `snapshot / done / error` 事件 |
+| `POST /api/cmd` | 控制命令：`init / refresh / apply / revert / restart / setAutoPatch / saveConfig / clearLog / openConfigDir / openLog / quit` |
+
+---
+
+## 项目结构
+
+```text
+muyu-plus/
+├── patch-win.mjs                 # Windows 补丁脚本（支持 app.asar 重打包与 SHA256 校验）
+├── patch.py                      # macOS 补丁脚本（仅改 app.asar.unpacked）
+├── muyu-plus.cmd                 # Windows 备用启动脚本（优先启动 exe，回退旧网页面板）
+├── versions.json                 # macOS 历史版本清单
+├── provider/
+│   ├── translation-provider.js   # OpenAI 兼容翻译网关（缓存 / 去重 / keep-alive / 错误美化）
+│   └── translation-provider.example.json
+├── helper/
+│   ├── island/                   # Windows 灵动岛桌面应用 Muyu Plus（Tauri 2 + TypeScript）
+│   │   ├── src/                  # 前端：dom / backend / store / island / panes / host / settings
+│   │   ├── src-tauri/            # 原生壳：main.rs / win.rs / system.rs（自启/快捷键/生命周期）
+│   │   └── release/              # 构建产物目录（muyu-island.exe + WebView2Loader.dll，不进 git）
+│   ├── windows/
+│   │   ├── server.mjs            # Windows 本地助手 HTTP 服务（异步 tasklist / 互斥锁 / API）
+│   │   └── bridge.js             # 旧网页面板桥接脚本
+│   ├── ui/                       # 旧版网页面板（回退用）
+│   ├── main.swift                # macOS 菜单栏 App 源码
+│   ├── Info.plist
+│   └── build.sh                  # macOS App 构建脚本
+├── scripts/
+│   ├── selftest-win.mjs          # Windows 19 项只读端到端自检
+│   ├── archive-muyu.sh           # 历史版本分片归档
+│   ├── create-release.sh         # 发布脚本
+│   └── 一键修复.command           # macOS 双击兜底脚本
+├── docs/
+│   ├── COMPAT.md                 # 版本适配与锚点说明
+│   ├── ARCHIVE.md                # 归档机制说明
+│   └── images/
+├── CHANGELOG.md
+└── LICENSE
+```
+
+---
+
+## 工作原理
+
+- **macOS（2.0.x）**：仅修改 `Contents/Resources/app.asar.unpacked/out/` 下的渲染层与主进程 chunk，不触碰 `app.asar` 本体，无需重签名。
+- **Windows（2.2.0 / 2.2.2）**：渲染层门禁与侧栏徽章位于 `app.asar.unpacked/out/renderer/assets/`；服务器客户端类位于 `app.asar` 内的 `out/main/chunks/packed-backend-startup-*.js`，`patch-win.mjs` 会完整重打包 `app.asar` 并更新 header、offset 与 4MB 分块 SHA256 integrity。
+- 所有修改前都会将原文件备份至 `backup/<版本>-<平台>/`，执行 `--revert` 后可逐字节还原。
 
 ---
 
 ## 历史版本归档
 
-Muyu 更新后旧版安装包会从官方服务器消失。本仓库把每个版本存进 Releases：
-
-- 一个版本一个 Release，标签 `muyu-v<版本>`
-- 安装包按 40MB 分片（Gitee 大文件直传容易断），配 `scripts/reassemble.command` 合并校验
-- `versions.json` 是所有版本的清单（版本号 / 大小 / SHA256 / 下载链接）
-- **App 内直接下载**：「版本」标签页 → 点下载 → 自动下载全部分片、合并、校验 SHA256、保存到下载文件夹
-  - 断点续传：已下载完的分片会保留，断网只需重下失败的那一片
-  - 每片最多重试 6 次（指数退避）
-
-详见 [docs/ARCHIVE.md](docs/ARCHIVE.md)。
+旧版 macOS 安装包会随官方更新下架，本仓库通过 `versions.json` + Release 分片保存历史版本，支持在 macOS App「版本」标签页内断点续传下载与 SHA256 校验。详见 [docs/ARCHIVE.md](docs/ARCHIVE.md)。
 
 ```bash
-# 归档新版
 GITEE_TOKEN=xxx ./scripts/archive-muyu.sh ~/Downloads/Muyu_2.0.4_arm64.dmg 2.0.4 "说明"
 ```
-
-## 目录结构
-
-```
-muyu-plus/
-├── patch.py                     # 核心补丁脚本（版本自适应）
-├── provider/
-│   ├── translation-provider.js  # 翻译网关实现
-│   └── translation-provider.example.json
-├── helper/
-│   ├── main.swift               # 菜单栏 App 源码
-│   ├── Info.plist
-│   └── build.sh                 # 构建脚本
-├── scripts/
-│   └── 一键修复.command          # 双击即可的兜底脚本
-├── dist/                        # 构建产物（Release 附件）
-├── archive/                     # 历史版本分片与合并脚本
-├── versions.json                # 版本清单
-└── docs/COMPAT.md               # 版本适配说明
-```
-
----
-
-## 原理
-
-Muyu 是 Electron 应用（Orca 的换皮版），发布产物是打包后的 JS。本工具只改
-`Contents/Resources/app.asar.unpacked/out/` 下的三个文件：
-
-| 文件 | 改动 |
-|---|---|
-| `renderer/assets/store-*.js` | `kW` / `xze` / `AW` 三个门禁函数 → 恒真 |
-| `renderer/assets/App-*.js` | 侧栏徽章文案 → 恒显「Muyu Pro」 |
-| `main/chunks/browser-identity-mode-store-*.js` | `send()` 拦截 `/api/v1/translations` |
-
-因为都在 `app.asar.unpacked` 里，不在 `ElectronAsarIntegrity` 摘要范围内，所以：
-**不需要改 asar、不需要重签名、签名校验依然通过。**
-
-详见 [docs/COMPAT.md](docs/COMPAT.md)。
-
-> **Muyu 2.2.0 / 2.2.2（Windows）**：门禁函数改名为 `Rir` / `zir` / `Bir`（2.2.2 为 `TTr` / `ETr` / `DTr`），且从 `store-*.js` 移到了
-> `renderer/assets/client-*.js`（函数体锚点不变）；侧栏徽章仍在 `App-*.js`，锚点不变。
-> 翻译拦截对象改为 `app.asar` 内的 `out/main/chunks/packed-backend-startup-*.js`（导出别名 `HQt`
-> 的服务器客户端类 `send()`），`patch-win.mjs` 会重打包 `app.asar` 并更新 offset / integrity。
 
 ---
 
 ## 常见问题
 
-**Muyu 更新后补丁失效？**
-菜单栏图标会变成 `沐!`，点「一键修复」即可。
+<details>
+<summary><b>双击 Muyu Plus 后桌面、任务栏、后台和顶边都看不到？</b></summary>
 
-**提示"锚点未命中"？**
-Muyu 大版本重构了这几处代码，需要更新 `patch.py` 里的正则。脚本会明确列出
-`需要处理: xxx`，不会乱改文件。
+1. **不在任务栏是正常设计**：应用设置了 `skipTaskbar: true`，图标在**系统托盘**；默认开启「贴边隐藏：一直」，屏幕顶边正中只有一条 **96×3 青绿细线**，鼠标悬停 150ms 会自动弹出。
+2. **若进程确实启动即退且无弹窗**：检查 `helper\island\release\muyu-island.exe` 是否被沙箱工具打上了 `Low Mandatory Level` 标签（会导致 WebView2 无法访问 `%LOCALAPPDATA%\local.muyu.island\EBWebView`，在 CrashDump 中报 `HRESULT(0x800700AA)` / `0x8000FFFF` / `os error 5`）。执行以下命令恢复为 `Medium`：
+   ```powershell
+   icacls "helper\island\release" /setintegritylevel "(OI)(CI)M"
+   icacls "helper\island\release\muyu-island.exe" /setintegritylevel M
+   icacls "helper\island\release\WebView2Loader.dll" /setintegritylevel M
+   ```
+</details>
 
-**翻译还是走官方？**
-检查 `mode`。`auto` 下如果账号 Pro 还有效，会优先用官方——这是设计如此。
-想强制用本地，改成 `"mode": "local"`。
+<details>
+<summary><b>测试连接报 <code>HTTP 502：Upstream authentication failed</code>？</b></summary>
 
-**翻译报网络错误？**
-Muyu 自己有个本地代理（网络监控功能，端口随机），会劫持所有出网请求。
-本工具的 provider 用 `node:https` + 显式 `agent` + `family: 4` 绕开它，不修改任何全局配置。
+这**不是**你的客户端 Key 填错了（客户端 Key 校验失败通常返回 `HTTP 401 INVALID_API_KEY`），而是**中转站转发到上游模型时，中转站自己的上游凭据/渠道鉴权失败**。请检查中转站后台对应分组绑定的上游渠道 Key、余额或账号授权状态；若是你自己搭的中转站，修改后记得保存/重载渠道并查看服务端错误日志。
+</details>
+
+<details>
+<summary><b>Muyu 更新后补丁失效，或提示「锚点未命中」？</b></summary>
+
+- 小版本更新：点 **一键解锁**（或运行 `node patch-win.mjs` / `python3 patch.py`）后重启 Muyu 即可。
+- 若提示锚点未命中，说明大版本重构了相关函数；脚本不会乱改文件，需按 [docs/COMPAT.md](docs/COMPAT.md) 更新正则。
+</details>
+
+<details>
+<summary><b>配置了本地网关，但翻译仍然走官方？</b></summary>
+
+`mode` 为 `auto` 时，若账号 Pro 仍在有效期内会优先使用官方通道（这是预期行为）。如需强制使用自定义网关，请将模式改为 `local`。
+</details>
+
+<details>
+<summary><b>翻译报网络错误或超时？</b></summary>
+
+Muyu 自带本地代理（网络监控功能，端口随机）。`provider/translation-provider.js` 使用 `node:https` + 独立 keep-alive `agent` + `family: 4` 直连上游，不会改动你的系统代理。请确认 `Base URL` 以 `http://` 或 `https://` 开头且本机可直连该地址；如遇测试连接卡住，服务端将在 15 秒后自动中止请求。
+</details>
+
+---
+
+## 文档
+
+- [CHANGELOG.md](CHANGELOG.md) —— 完整版本更新记录
+- [docs/COMPAT.md](docs/COMPAT.md) —— Muyu 各版本适配细节、锚点与上报策略
+- [docs/ARCHIVE.md](docs/ARCHIVE.md) —— macOS 历史版本分片归档说明
 
 ---
 
 ## 免责声明
 
-本项目仅用于**本机学习与研究**，修改的是你自己设备上已安装软件的本地文件。
-请支持原作者。Muyu 版权归 pansent 所有，Orca 版权归 Lovecast Inc.（MIT）所有。
+本项目仅用于**本机学习与研究**，仅修改用户自己设备上已安装软件的本地文件。请支持原作者。
+Muyu 版权归 pansent 所有；Orca 版权归 Lovecast Inc.（MIT）所有；本项目基于 [MIT License](LICENSE) 开源。

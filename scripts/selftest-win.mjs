@@ -164,6 +164,40 @@ try {
     assert.equal(last.body.model, 'mock-model');
     assert.match(last.body.messages[0].content, /Simplified Chinese/);
     ok('local 模式：走本地 OpenAI 兼容网关，SSE 返回「你好，世界」');
+
+    // 紧接着重复相同请求：应命中 LRU 缓存，不新增上游请求
+    const rCached = await s.send(TRANSLATE_REQ);
+    const textCached = await rCached.text();
+    assert.match(textCached, /event: done/);
+    assert.match(textCached, /你好，世界/);
+    assert.equal(mockRequests.length, before + 1, '重复请求应命中缓存，不应重复打网关');
+    ok('翻译缓存命中：重复文本零延迟返回，不重复调用上游');
+
+    // 并发去重（single-flight）：两条相同新文本并发发送，只打 1 次上游
+    const dedupReq = {
+      path: '/api/v1/translations', method: 'POST',
+      body: { text: 'Dedup concurrent check', source: 'en', target: 'zh-Hans', purpose: 'REPLY_FOR_READER' },
+    };
+    const beforeDedup = mockRequests.length;
+    const [d1, d2] = await Promise.all([s.send(dedupReq), s.send(dedupReq)]);
+    assert.match(await d1.text(), /你好，世界/);
+    assert.match(await d2.text(), /你好，世界/);
+    assert.equal(mockRequests.length, beforeDedup + 1, '并发相同请求应合并为 1 次上游调用');
+    ok('并发去重：同一原文并发请求仅打 1 次上游');
+
+    // 短路跳过：纯数字/符号直接返回，不打上游
+    const symReq = {
+      path: '/api/v1/translations', method: 'POST',
+      body: { text: '12345 / 67890 !?', source: 'en', target: 'zh-Hans', purpose: 'REPLY_FOR_READER' },
+    };
+    const beforeSym = mockRequests.length;
+    const symText = await (await s.send(symReq)).text();
+    assert.match(symText, /12345 \/ 67890 !\?/);
+    assert.equal(mockRequests.length, beforeSym, '纯数字/符号不应调用上游');
+    ok('短路跳过：纯数字/符号原样返回，省一次调用');
+
+    // 清掉缓存，让后续 auto 回落 / banned 测试真实触达 mock 网关
+    req(path.join(home, '.muyu', 'translation-provider.js')).clearCache();
   }
   {
     writeCfg('auto');
@@ -190,6 +224,7 @@ try {
     ok('auto 模式：官方失败 → 自动回落本地');
   }
   {
+    req(path.join(home, '.muyu', 'translation-provider.js')).clearCache();
     writeCfg('auto');
     writeAccount({ banned: true, until: new Date(Date.now() + 86400000).toISOString() });
     const before = mockRequests.length;

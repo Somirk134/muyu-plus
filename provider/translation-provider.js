@@ -1,13 +1,26 @@
 'use strict';
 // Muyu 翻译接管：把 /api/v1/translations 转到任意 OpenAI 兼容接口
+// 优化项：
+//   1) LRU 翻译缓存（内存 + ~/.muyu/translation-cache.json，500 条 / 7 天 TTL，按模型+地址+语言+上下文哈希隔离）
+//   2) 并发请求去重（single-flight：同一段原文并发到达只打 1 次上游 API，并同步推送流式片段）
+//   3) HTTP/HTTPS keep-alive 连接池复用 + 陈旧连接 ECONNRESET 单次重试
+//   4) 无需翻译文本短路（纯数字/符号/显式同语种直接原样返回，省一次 API 调用）
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
+const crypto = require('node:crypto');
 const https = require('node:https');
 const http = require('node:http');
 
 const CONFIG_PATH = path.join(os.homedir(), '.muyu', 'translation-provider.json');
 const LOG = path.join(os.homedir(), '.muyu', 'provider.log');
+
+const CACHE_MAX = 500;
+const CACHE_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+const CACHE_MAX_TEXT_LEN = 4000;
+
+const HTTPS_AGENT = new https.Agent({ keepAlive: true, maxSockets: 6, maxFreeSockets: 4, timeout: 30000 });
+const HTTP_AGENT = new http.Agent({ keepAlive: true, maxSockets: 6, maxFreeSockets: 4, timeout: 30000 });
 
 const LANGS = {
   en: 'English', 'zh-Hans': 'Simplified Chinese', 'zh-Hant': 'Traditional Chinese',
@@ -22,17 +35,138 @@ const LANGS = {
 };
 const lang = (c, d) => LANGS[c] || LANGS[String(c || '').split('-')[0]] || d || 'the target language';
 
-function logLine(t) {
-  try { fs.appendFileSync(LOG, `${new Date().toISOString()} ${t}\n`); } catch {}
+function muyuDir() {
+  return path.join(os.homedir(), '.muyu');
+}
+function logPath() {
+  return path.join(muyuDir(), 'provider.log');
+}
+function cachePath() {
+  return path.join(muyuDir(), 'translation-cache.json');
 }
 
-/** 记录一次翻译调用（供助手「概览」读取最近调用历史），只保留摘要 */
+function logLine(t) {
+  try { fs.appendFileSync(logPath(), `${new Date().toISOString()} ${t}\n`); } catch {}
+}
+
+/** 记录一次翻译调用（供助手「日志」页读取），只保留摘要 */
 function recordCall(call) {
   const clip = (s, n) => String(s ?? '').replace(/\s+/g, ' ').trim().slice(0, n);
   logLine(`CALL ${JSON.stringify({
     at: call.at, ok: !!call.ok, ms: Math.max(0, Math.round(call.ms || 0)),
     target: clip(call.target, 24), source: clip(call.source, 140), result: clip(call.result, 140),
   })}`);
+}
+
+// ------------------------------------------------------------------ 跨 require.cache 重载保留状态
+// server.mjs 与注入包装可能会清 require.cache，用 globalThis 保存内存缓存与并发去重表
+const STATE_KEY = Symbol.for('muyu.translationProviderState.v1');
+const state = globalThis[STATE_KEY] || (globalThis[STATE_KEY] = {
+  cache: new Map(), // key -> { t: timestamp, v: translatedText }
+  inflight: new Map(), // key -> { promise, listeners }
+  loadedCacheFile: '',
+  saveTimer: null,
+});
+const cache = state.cache;
+const inflight = state.inflight;
+
+function ensureCacheLoaded() {
+  const file = cachePath();
+  if (state.loadedCacheFile === file) return;
+  state.loadedCacheFile = file;
+  cache.clear();
+  try {
+    const raw = JSON.parse(fs.readFileSync(file, 'utf8'));
+    if (!raw || typeof raw !== 'object') return;
+    const now = Date.now();
+    for (const [k, entry] of Object.entries(raw)) {
+      if (entry && typeof entry.v === 'string' && typeof entry.t === 'number' && now - entry.t < CACHE_TTL_MS) {
+        cache.set(k, { t: entry.t, v: entry.v });
+      }
+    }
+    while (cache.size > CACHE_MAX) {
+      const oldest = cache.keys().next().value;
+      cache.delete(oldest);
+    }
+  } catch {}
+}
+
+function scheduleCacheSave() {
+  if (state.saveTimer) return;
+  const file = cachePath();
+  state.saveTimer = setTimeout(() => {
+    state.saveTimer = null;
+    try {
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      const obj = {};
+      for (const [k, v] of cache.entries()) obj[k] = v;
+      const tmp = `${file}.${process.pid}.tmp`;
+      fs.writeFileSync(tmp, JSON.stringify(obj), 'utf8');
+      fs.renameSync(tmp, file);
+    } catch {}
+  }, 150);
+  if (typeof state.saveTimer.unref === 'function') state.saveTimer.unref();
+}
+
+function makeCacheKey(cfg, body, text) {
+  const ctx = Array.isArray(body.context) && body.context.length
+    ? body.context.filter((c) => c && c.text).slice(-6).map((c) => `${c.speaker}:${c.text}`).join('\n')
+    : '';
+  return crypto
+    .createHash('sha256')
+    .update(JSON.stringify([cfg.baseUrl, cfg.model, body.source || 'auto', body.target || '', body.purpose || '', text, ctx]))
+    .digest('hex')
+    .slice(0, 32);
+}
+
+function cacheGet(key) {
+  ensureCacheLoaded();
+  const entry = cache.get(key);
+  if (!entry) return null;
+  if (Date.now() - entry.t >= CACHE_TTL_MS) {
+    cache.delete(key);
+    scheduleCacheSave();
+    return null;
+  }
+  // LRU：命中移至末尾
+  cache.delete(key);
+  cache.set(key, entry);
+  return entry.v;
+}
+
+function cacheSet(key, value) {
+  ensureCacheLoaded();
+  if (!value || !value.trim()) return;
+  if (cache.has(key)) cache.delete(key);
+  cache.set(key, { t: Date.now(), v: value });
+  while (cache.size > CACHE_MAX) {
+    const oldest = cache.keys().next().value;
+    cache.delete(oldest);
+  }
+  scheduleCacheSave();
+}
+
+function clearCache() {
+  ensureCacheLoaded();
+  cache.clear();
+  if (state.saveTimer) { clearTimeout(state.saveTimer); state.saveTimer = null; }
+  try { fs.rmSync(cachePath(), { force: true }); } catch {}
+}
+
+function cacheStats() {
+  ensureCacheLoaded();
+  return { entries: cache.size, maxEntries: CACHE_MAX, file: cachePath() };
+}
+
+/** 仅在绝对安全的情况下跳过上游调用，避免误判 */
+function shouldSkipTranslation(body, text) {
+  const trimmed = text.trim();
+  if (!trimmed) return true;
+  if (!/\p{L}/u.test(trimmed)) return true; // 纯数字、符号、标点
+  const src = String(body.source || '').trim().toLowerCase();
+  const tgt = String(body.target || '').trim().toLowerCase();
+  if (src && src !== 'auto' && src === tgt) return true;
+  return false;
 }
 
 /** 把网关返回的 JSON 错误体转成简短可读文本，避免把整段 JSON 甩到界面上 */
@@ -76,7 +210,7 @@ function normalizeConfig(raw) {
 }
 
 function loadConfig() {
-  return normalizeConfig(JSON.parse(fs.readFileSync(CONFIG_PATH, 'utf8')));
+  return normalizeConfig(JSON.parse(fs.readFileSync(path.join(muyuDir(), 'translation-provider.json'), 'utf8')));
 }
 
 function completionUrl(base) {
@@ -110,7 +244,7 @@ function buildMessages(cfg, body) {
   return [{ role: 'system', content: rules.join('\n') }, { role: 'user', content: parts.join('\n') }];
 }
 
-function post(cfg, payload, onDelta, signal) {
+function postOnce(cfg, payload, onDelta, signal) {
   return new Promise((resolve, reject) => {
     let settled = false;
     let url;
@@ -133,7 +267,7 @@ function post(cfg, payload, onDelta, signal) {
       protocol: url.protocol, hostname: url.hostname,
       port: url.port || (isTls ? 443 : 80),
       path: url.pathname + url.search, method: 'POST', family: 4,
-      agent: isTls ? new https.Agent({ keepAlive: false }) : new http.Agent({ keepAlive: false }),
+      agent: isTls ? HTTPS_AGENT : HTTP_AGENT,
       headers: {
         'Content-Type': 'application/json',
         'Content-Length': Buffer.byteLength(body),
@@ -220,6 +354,23 @@ function post(cfg, payload, onDelta, signal) {
   });
 }
 
+/** keep-alive 复用下若遇陈旧连接被对端关闭（ECONNRESET / EPIPE），且尚未输出任何片段，自动重试一次 */
+async function post(cfg, payload, onDelta, signal) {
+  let emitted = false;
+  const wrapped = (partial, final) => {
+    emitted = true;
+    onDelta(partial, final);
+  };
+  try {
+    return await postOnce(cfg, payload, wrapped, signal);
+  } catch (e) {
+    const code = e && e.code;
+    const canRetry = !emitted && (!signal || !signal.aborted) && (code === 'ECONNRESET' || code === 'EPIPE');
+    if (!canRetry) throw e;
+    return await postOnce(cfg, payload, wrapped, signal);
+  }
+}
+
 function sseError(msg) {
   const body = `event: error\ndata: ${JSON.stringify({ code: 'unavailable', message: msg })}\n\n`;
   return new Response(body, { status: 200, headers: { 'Content-Type': 'text/event-stream; charset=utf-8' } });
@@ -236,6 +387,7 @@ async function handle(request, override, opts) {
   if (!cfg) return null;
 
   const signal = opts && opts.signal;
+  const noCache = !!(opts && opts.noCache);
   const enc = new TextEncoder();
   const stream = new ReadableStream({
     async start(controller) {
@@ -244,22 +396,100 @@ async function handle(request, override, opts) {
         if (closed) return;
         try { controller.enqueue(enc.encode(`event: ${ev}\ndata: ${JSON.stringify(data)}\n\n`)); } catch { closed = true; }
       };
+      const finishStream = () => {
+        if (!closed) { closed = true; try { controller.close(); } catch {} }
+      };
+
       const startedAt = Date.now();
       const body = request?.body ?? {};
       const text = String(body.text ?? '');
       try {
-        if (!text.trim()) { push('done', { text }); return; }
+        // 1) 无需翻译文本直接原样返回
+        if (shouldSkipTranslation(body, text)) {
+          push('done', { text });
+          return;
+        }
+
+        const canCache = !noCache && text.length <= CACHE_MAX_TEXT_LEN;
+        const key = canCache ? makeCacheKey(cfg, body, text) : null;
+
+        // 2) LRU 缓存命中：毫秒级返回，零上游消耗
+        if (key) {
+          const cached = cacheGet(key);
+          if (cached !== null) {
+            logLine(`⚡ cache hit model=${cfg.model} len=${text.length}`);
+            push('done', { text: cached });
+            return;
+          }
+        }
+
+        // 3) 并发去重：同一段原文正在请求时直接复用同一条上游流
+        if (key && inflight.has(key)) {
+          const shared = inflight.get(key);
+          const listener = (partial) => push('snapshot', { text: partial });
+          shared.listeners.add(listener);
+          try {
+            const out = await shared.promise;
+            push('done', { text: out.trim() });
+          } catch (e) {
+            push('error', { code: 'unavailable', message: String(e?.message || e) });
+          } finally {
+            shared.listeners.delete(listener);
+          }
+          return;
+        }
+
+        // 4) 发起上游请求（带 keep-alive 连接池与 ECONNRESET 单次重试）
         const payload = {
           model: cfg.model, messages: buildMessages(cfg, body),
           temperature: cfg.temperature, stream: cfg.stream,
         };
+
+        if (key) {
+          const listeners = new Set([(partial) => push('snapshot', { text: partial })]);
+          const promise = (async () => {
+            logLine(`→ ${completionUrl(cfg.baseUrl)} model=${cfg.model} len=${text.length}`);
+            const t0 = Date.now();
+            const out = await post(
+              cfg,
+              payload,
+              (partial, final) => {
+                if (final) return;
+                for (const fn of listeners) { try { fn(partial); } catch {} }
+              },
+              undefined,
+            );
+            const trimmed = out.trim();
+            const ms = Date.now() - t0;
+            logLine(`← ok ${trimmed.length} chars ${ms}ms`);
+            recordCall({ at: startedAt, ok: true, ms, source: text, result: trimmed, target: body.target });
+            cacheSet(key, trimmed);
+            return trimmed;
+          })();
+          inflight.set(key, { promise, listeners });
+          try {
+            const out = await promise;
+            push('done', { text: out });
+          } catch (e) {
+            const msg = String(e?.message || e);
+            logLine(`✗ ${msg}`);
+            recordCall({ at: startedAt, ok: false, ms: Date.now() - startedAt, source: text, result: msg, target: body.target });
+            push('error', { code: 'unavailable', message: msg });
+          } finally {
+            inflight.delete(key);
+          }
+          return;
+        }
+
+        // 非缓存路径（如「测试连接」noCache=true 或超长文本）：尊重调用方 AbortSignal
         logLine(`→ ${completionUrl(cfg.baseUrl)} model=${cfg.model} len=${text.length}`);
         const t0 = Date.now();
         const out = await post(cfg, payload, (partial, final) => { if (!final) push('snapshot', { text: partial }); }, signal);
+        const trimmed = out.trim();
         const ms = Date.now() - t0;
-        logLine(`← ok ${out.length} chars ${ms}ms`);
-        recordCall({ at: startedAt, ok: true, ms, source: text, result: out, target: body.target });
-        push('done', { text: out.trim() });
+        logLine(`← ok ${trimmed.length} chars ${ms}ms`);
+        recordCall({ at: startedAt, ok: true, ms, source: text, result: trimmed, target: body.target });
+        push('done', { text: trimmed });
       } catch (e) {
         const msg = String(e?.message || e);
         if (e?.name !== 'AbortError') {
@@ -268,11 +498,11 @@ async function handle(request, override, opts) {
         }
         push('error', { code: 'unavailable', message: msg });
       } finally {
-        if (!closed) { try { controller.close(); } catch {} }
+        finishStream();
       }
     },
   });
   return new Response(stream, { status: 200, headers: { 'Content-Type': 'text/event-stream; charset=utf-8' } });
 }
 
-module.exports = { handle, loadConfig, normalizeConfig, formatHttpError, CONFIG_PATH, LOG };
+module.exports = { handle, loadConfig, normalizeConfig, formatHttpError, clearCache, cacheStats, CONFIG_PATH, LOG };

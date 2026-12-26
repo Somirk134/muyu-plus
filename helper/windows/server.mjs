@@ -19,7 +19,9 @@ const HERE = path.dirname(fileURLToPath(import.meta.url));
 const REPO = path.resolve(HERE, '..', '..');
 const UI_DIR = path.join(REPO, 'helper', 'ui');
 const PATCH = path.join(REPO, 'patch-win.mjs');
-const SELF_VERSION = '1.15';
+const SELF_VERSION = '1.15.0';
+const REPO_SLUG = 'Somirk134/muyu-plus';
+const RELEASE_ASSET = 'MuyuPlus-win-x64.zip';
 const SUPPORTED = ['2.0.1', '2.0.3', '2.0.4', '2.0.5', '2.0.8', '2.2.0', '2.2.2'];
 const HOME = process.env.USERPROFILE || process.env.HOME || os.homedir();
 const MUYU_DIR = path.join(HOME, '.muyu');
@@ -79,6 +81,14 @@ function installProvider() {
   const a = fs.readFileSync(src, 'utf8');
   const b = fs.existsSync(dst) ? fs.readFileSync(dst, 'utf8') : null;
   if (a !== b) fs.writeFileSync(dst, a, 'utf8');
+}
+
+function appVersion() {
+  try {
+    const pkg = readJson(path.join(REPO, 'helper', 'island', 'package.json'));
+    if (pkg.version) return String(pkg.version);
+  } catch {}
+  return SELF_VERSION;
 }
 
 // ------------------------------------------------------------------ 状态（异步、带缓存、不阻塞事件循环）
@@ -191,7 +201,7 @@ async function getState(force) {
     config: configInfo(),
     logTail: logTail || '（暂无调用记录）',
     autoPatch: autoPatchEnabled(),
-    self: { version: SELF_VERSION },
+    self: { version: appVersion() },
   };
   stateCache = { t: Date.now(), v: st };
   return st;
@@ -293,7 +303,7 @@ async function testTranslationDraft(draft, signal) {
     res = await provider.handle(
       { body: { text: 'Open src/index.ts and fix the failing test ⟦1⟧', source: 'en', target: 'zh-Hans', purpose: 'REPLY_FOR_READER' } },
       merged,
-      { signal },
+      { signal, noCache: true },
     );
   } catch (e) {
     return { ok: false, ms: Date.now() - t0, message: '✗ ' + String(e && e.message || e) };
@@ -378,6 +388,193 @@ function listVersions() {
 
 function openPath(p) {
   try { spawn('explorer.exe', [p], { detached: true, stdio: 'ignore' }); } catch {}
+}
+
+// ------------------------------------------------------------------ GitHub 自动更新
+const UPDATE_CACHE_MS = 5 * 60 * 1000;
+const ISLAND_DIR = path.join(REPO, 'helper', 'island');
+const ISLAND_EXE = path.join(ISLAND_DIR, 'release', 'muyu-island.exe');
+let updateCache = { t: 0, v: null };
+let updateBusy = false;
+
+function parseVersion(v) {
+  return String(v || '').trim().replace(/^v/i, '').split(/[^0-9]+/).filter(Boolean).slice(0, 3).map((n) => parseInt(n, 10) || 0);
+}
+function compareVersions(a, b) {
+  const A = parseVersion(a), B = parseVersion(b);
+  for (let i = 0; i < 3; i++) {
+    const x = A[i] || 0, y = B[i] || 0;
+    if (x !== y) return x > y ? 1 : -1;
+  }
+  return 0;
+}
+const normalizeTag = (t) => String(t || '').trim().replace(/^v/i, '');
+
+async function fetchLatestTag() {
+  // Uses the HTML /releases/latest redirect first: unlike api.github.com it isn't subject to the 60 req/h IP limit.
+  const url = `https://github.com/${REPO_SLUG}/releases/latest`;
+  const res = await fetch(url, {
+    redirect: 'manual',
+    headers: { 'User-Agent': 'muyu-plus-updater' },
+    signal: AbortSignal.timeout(15000),
+  });
+  if (res.status === 404) return null;
+  const loc = res.headers.get('location') || '';
+  const m = /\/releases\/tag\/([^/?#]+)/.exec(loc);
+  if (m) return decodeURIComponent(m[1]);
+  if (res.status === 200) {
+    const html = await res.text();
+    const m2 = /\/releases\/tag\/([^"?#]+)/.exec(html);
+    if (m2) return decodeURIComponent(m2[1]);
+    return null;
+  }
+  throw new Error(`GitHub Releases HTTP ${res.status}`);
+}
+
+async function fetchReleaseNotes(tag) {
+  const fallback = { body: '', htmlUrl: `https://github.com/${REPO_SLUG}/releases/tag/${encodeURIComponent(tag)}`, publishedAt: '' };
+  try {
+    const res = await fetch(`https://api.github.com/repos/${REPO_SLUG}/releases/tags/${encodeURIComponent(tag)}`, {
+      headers: { 'User-Agent': 'muyu-plus-updater', Accept: 'application/vnd.github+json' },
+      signal: AbortSignal.timeout(12000),
+    });
+    if (!res.ok) return fallback;
+    const rel = await res.json();
+    return {
+      body: String(rel.body || ''),
+      htmlUrl: String(rel.html_url || fallback.htmlUrl),
+      publishedAt: String(rel.published_at || ''),
+    };
+  } catch {
+    return fallback;
+  }
+}
+
+async function checkForUpdate(force = false) {
+  if (!force && updateCache.v && Date.now() - updateCache.t < UPDATE_CACHE_MS) return updateCache.v;
+  const current = appVersion();
+  const tag = await fetchLatestTag();
+  if (!tag) {
+    const none = { hasUpdate: false, current, latest: current, tag: '', canInstall: false, assetName: '', assetUrl: '', notes: '', htmlUrl: `https://github.com/${REPO_SLUG}/releases`, publishedAt: '', message: '暂无已发布版本' };
+    updateCache = { t: Date.now(), v: none };
+    return none;
+  }
+  const latest = normalizeTag(tag);
+  const hasUpdate = compareVersions(latest, current) > 0;
+  const meta = hasUpdate ? await fetchReleaseNotes(tag) : { body: '', htmlUrl: `https://github.com/${REPO_SLUG}/releases/tag/${encodeURIComponent(tag)}`, publishedAt: '' };
+  const info = {
+    hasUpdate,
+    current,
+    latest,
+    tag,
+    canInstall: hasUpdate,
+    assetName: hasUpdate ? RELEASE_ASSET : '',
+    assetUrl: hasUpdate ? `https://github.com/${REPO_SLUG}/releases/download/${encodeURIComponent(tag)}/${RELEASE_ASSET}` : '',
+    notes: meta.body.slice(0, 2000),
+    htmlUrl: meta.htmlUrl,
+    publishedAt: meta.publishedAt,
+    message: hasUpdate ? `发现新版本 v${latest}` : `已是最新版本 v${current}`,
+  };
+  updateCache = { t: Date.now(), v: info };
+  return info;
+}
+
+async function downloadUpdateZip(url, dest) {
+  const res = await fetch(url, {
+    headers: { 'User-Agent': 'muyu-plus-updater' },
+    redirect: 'follow',
+    signal: AbortSignal.timeout(180000),
+  });
+  if (!res.ok) throw new Error(`下载更新包失败 HTTP ${res.status}`);
+  const buf = Buffer.from(await res.arrayBuffer());
+  if (!buf.length) throw new Error('下载的更新包为空');
+  fs.mkdirSync(path.dirname(dest), { recursive: true });
+  fs.writeFileSync(dest, buf);
+  return buf.length;
+}
+
+async function extractUpdateZip(zipPath, dest) {
+  fs.mkdirSync(dest, { recursive: true });
+  let r = await execFileAsync('tar.exe', ['-xf', zipPath, '-C', dest], { windowsHide: true, timeout: 90000 });
+  if (r.err) {
+    const esc = (s) => String(s).replace(/'/g, "''");
+    r = await execFileAsync('powershell.exe', [
+      '-NoLogo', '-NoProfile', '-NonInteractive', '-Command',
+      `Expand-Archive -LiteralPath '${esc(zipPath)}' -DestinationPath '${esc(dest)}' -Force`,
+    ], { windowsHide: true, timeout: 120000 });
+  }
+  if (r.err) throw new Error('解压更新包失败: ' + (r.stderr || r.err.message || '未知错误'));
+}
+
+function findExtractedRoot(dir) {
+  if (fs.existsSync(path.join(dir, 'helper', 'island', 'release', 'muyu-island.exe'))) return dir;
+  let entries = [];
+  try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch {}
+  for (const e of entries) {
+    if (!e.isDirectory()) continue;
+    const found = findExtractedRoot(path.join(dir, e.name));
+    if (found) return found;
+  }
+  return null;
+}
+
+async function currentIslandPid() {
+  try {
+    const { stdout } = await execFileAsync(
+      'tasklist.exe',
+      ['/FI', 'IMAGENAME eq muyu-island.exe', '/FO', 'CSV', '/NH'],
+      { encoding: 'utf8', timeout: 4000, windowsHide: true },
+    );
+    const m = /^"muyu-island\.exe","(\d+)"/im.exec(String(stdout || '').trim());
+    if (m) return Number(m[1]);
+  } catch {}
+  return process.ppid || 0;
+}
+
+async function installUpdateNow() {
+  if (updateBusy) throw new Error('更新正在进行中，请稍候');
+  updateBusy = true;
+  try {
+    const info = await checkForUpdate(true);
+    if (!info.hasUpdate) throw new Error(`已是最新版本 v${info.current}`);
+    if (!info.assetUrl) throw new Error('最新 Release 缺少 Windows 更新包');
+    const tmpRoot = path.join(os.tmpdir(), `muyu-plus-update-${Date.now()}`);
+    const zipPath = path.join(tmpRoot, 'update.zip');
+    const stageDir = path.join(tmpRoot, 'stage');
+    fs.mkdirSync(stageDir, { recursive: true });
+    await downloadUpdateZip(info.assetUrl, zipPath);
+    await extractUpdateZip(zipPath, stageDir);
+    const payloadRoot = findExtractedRoot(stageDir);
+    if (!payloadRoot) throw new Error('更新包内容不完整（缺少 muyu-island.exe）');
+    const pid = await currentIslandPid();
+    const scriptPath = path.join(tmpRoot, 'apply-update.ps1');
+    const ps1 = [
+      'param([int]$WaitPid,[string]$Stage,[string]$Root,[string]$Launch)',
+      "$ErrorActionPreference = 'SilentlyContinue'",
+      '$deadline = (Get-Date).AddSeconds(120)',
+      'if ($WaitPid -gt 0) {',
+      "  while ((Get-Process -Id $WaitPid -ErrorAction SilentlyContinue) -and ((Get-Date) -lt $deadline)) { Start-Sleep -Milliseconds 250 }",
+      '} else {',
+      "  while ((Get-Process -Name 'muyu-island' -ErrorAction SilentlyContinue) -and ((Get-Date) -lt $deadline)) { Start-Sleep -Milliseconds 250 }",
+      '}',
+      'Start-Sleep -Milliseconds 600',
+      "Get-CimInstance Win32_Process -Filter \"Name='node.exe'\" | Where-Object { $_.CommandLine -like '*helper*windows*server.mjs*' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }",
+      'Start-Sleep -Milliseconds 300',
+      'robocopy.exe $Stage $Root /E /IS /IT /R:3 /W:500 /NFL /NDL /NJH /NJS /NP | Out-Null',
+      'if (Test-Path -LiteralPath $Launch) { Start-Process -FilePath $Launch -WorkingDirectory (Split-Path -Parent $Launch) | Out-Null }',
+      "Remove-Item -LiteralPath (Split-Path -Parent $Stage) -Recurse -Force -ErrorAction SilentlyContinue",
+    ].join('\r\n');
+    fs.writeFileSync(scriptPath, ps1, 'utf8');
+    const child = spawn('powershell.exe', [
+      '-NoLogo', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass',
+      '-File', scriptPath,
+      '-WaitPid', String(pid), '-Stage', payloadRoot, '-Root', REPO, '-Launch', ISLAND_EXE,
+    ], { detached: true, stdio: 'ignore', windowsHide: true });
+    child.unref();
+    return info;
+  } finally {
+    updateBusy = false;
+  }
 }
 
 async function handleCmd(body) {
@@ -477,10 +674,25 @@ async function handleCmd(body) {
       return { result: { id: 'download', ok: false, message: 'Windows 版助手暂不支持归档下载（归档包均为 macOS arm64）', toast: '暂不支持' }, state: await getState() };
     case 'cancelDownload':
       return { result: { id: 'download', ok: false, message: '已取消' }, state: await getState() };
-    case 'checkUpdate':
-      return { result: { id: 'update', ok: false, message: '当前为本地构建 v' + SELF_VERSION, canInstall: false }, state: await getState() };
-    case 'installUpdate':
-      return { result: { id: 'install', ok: false, message: '本地构建不支持在线安装' }, state: await getState() };
+    case 'checkUpdate': {
+      try {
+        const info = await checkForUpdate(body.force === true);
+        return { result: { id: 'update', ok: true, ...info }, state: await getState() };
+      } catch (e) {
+        return { result: { id: 'update', ok: false, message: '检查更新失败: ' + String(e && e.message || e), canInstall: false }, state: await getState() };
+      }
+    }
+    case 'installUpdate': {
+      try {
+        const info = await installUpdateNow();
+        return {
+          result: { id: 'install', ok: true, message: `已下载 v${info.latest}，正在准备重启更新`, toast: '即将重启完成更新', latest: info.latest },
+          state: await getState(),
+        };
+      } catch (e) {
+        return { result: { id: 'install', ok: false, message: '更新失败: ' + String(e && e.message || e), toast: '更新失败' }, state: await getState() };
+      }
+    }
     case 'openConfigDir':
       fs.mkdirSync(MUYU_DIR, { recursive: true });
       openPath(MUYU_DIR);
@@ -621,7 +833,7 @@ const server = http.createServer(async (req, res) => {
     }
     if (req.method === 'GET' && u.pathname === '/api/ping') {
       res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
-      res.end(JSON.stringify({ app: 'muyu-plus', version: SELF_VERSION }));
+      res.end(JSON.stringify({ app: 'muyu-plus', version: appVersion() }));
       return;
     }
     if (req.method === 'GET' && u.pathname === '/api/state') {
