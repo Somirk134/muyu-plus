@@ -1,8 +1,9 @@
-import { servicesFromState, type Backend, type Call, type HelperState, type MuyuState, type Service } from './backend';
+import { servicesFromState, type Backend, type Call, type HelperState, type MuyuState, type Service, type UpdateInfo } from './backend';
 import {
   createShortcuts as hostCreateShortcuts,
   EMPTY_SYSTEM_STATUS,
   getSystemStatus,
+  quit as hostQuit,
   restartHelperServer as hostRestartHelper,
   setAutostart as hostSetAutostart,
   setHotkey as hostSetHotkey,
@@ -43,11 +44,16 @@ export class Store extends EventTarget {
   testing = false;
   saving = false;
   pendingText: string | null = null;
+  update: UpdateInfo | null = null;
+  updateChecking = false;
+  updateInstalling = false;
+  updateError = '';
   private timer = 0;
   private pollTimer = 0;
   private polling = false;
   private lastClipboard = '';
   private lastResult = '';
+  private updatePrompted = false;
 
   constructor(readonly backend: Backend) {
     super();
@@ -114,6 +120,7 @@ export class Store extends EventTarget {
         this.connected = true;
         this.clearError();
         this.changed();
+        void this.checkUpdate(true);
         return;
       } catch (e) {
         lastError = e;
@@ -371,6 +378,64 @@ export class Store extends EventTarget {
       this.show({ orb: 'calm', label: '已打开日志' }, 1600);
     } catch (e) {
       this.fail(e, () => void this.openLog());
+    }
+  }
+
+  async checkUpdate(silent = false) {
+    if (this.updateChecking || this.updateInstalling) return;
+    if (!this.connected && silent) return;
+    this.updateChecking = true;
+    this.updateError = '';
+    this.changed();
+    try {
+      const u = await this.backend.checkUpdate();
+      this.update = u;
+      if (!silent) {
+        if (u.hasUpdate) {
+          this.show({ orb: 'done', label: `发现新版本 v${u.latest}`, action: { label: '更新', run: () => void this.installUpdate() } }, 5000);
+        } else {
+          this.show({ orb: 'done', label: u.message || '已是最新版本' }, 2200);
+        }
+      } else if (u.hasUpdate && !this.updatePrompted) {
+        this.updatePrompted = true;
+        this.show({
+          orb: 'calm',
+          label: `发现新版本 v${u.latest}`,
+          action: {
+            label: '更新',
+            run: () => {
+              this.set({ expanded: true, tab: 'settings' });
+              void this.installUpdate();
+            },
+          },
+        });
+      }
+    } catch (e) {
+      this.updateError = message(e);
+      if (!silent) this.fail(e, () => void this.checkUpdate());
+    } finally {
+      this.updateChecking = false;
+      this.changed();
+    }
+  }
+
+  async installUpdate() {
+    if (this.updateInstalling || this.updateChecking) return;
+    if (!this.update?.hasUpdate) {
+      void this.checkUpdate();
+      return;
+    }
+    this.updateInstalling = true;
+    this.updateError = '';
+    this.show({ orb: 'busy', label: `正在下载 v${this.update.latest} 并准备更新` });
+    try {
+      const msg = await this.backend.installUpdate();
+      this.show({ orb: 'done', label: msg || '即将重启完成更新' }, 2500);
+      window.setTimeout(() => hostQuit(), 1200);
+    } catch (e) {
+      this.updateInstalling = false;
+      this.fail(e, () => void this.installUpdate());
+      this.changed();
     }
   }
 

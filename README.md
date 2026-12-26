@@ -58,6 +58,8 @@
 
 前提：安装 [Node.js ≥ 18](https://nodejs.org/)（后台本地助手服务与补丁脚本零第三方依赖）。
 
+> **下载安装**：可直接到 [GitHub Releases](https://github.com/Somirk134/muyu-plus/releases) 下载 `MuyuPlus-win-x64.zip`，解压后运行 `helper/island/release/muyu-island.exe`。应用内置 **GitHub 自动更新**：启动后自动检查最新 Release，发现新版本会在灵动岛提示，也可在 **设置 → 检查更新** 一键下载并重启更新。
+
 1. 直接双击桌面或开始菜单中的 **Muyu Plus** 图标（指向 `helper/island/release/muyu-island.exe`，内嵌液态球图标、无黑框窗口；`muyu-plus.cmd` 作为备用入口，优先启动 exe，缺失时回退旧网页面板）。
 2. 启动后图标驻留**系统托盘**（不占任务栏）。默认开启「贴边隐藏：一直」，空闲时收起为屏幕顶边正中的 **96×3 青绿细线**，将鼠标移至顶边正中停留 **150ms** 即可唤出。
 3. 首次使用或 Muyu 更新后，展开 **概览** 页点击 **一键解锁** 即可。
@@ -70,7 +72,7 @@
 | **翻译** | 真实流式翻译（支持 `zh-Hans / en / ja / ko`，`Ctrl+Enter` 发送），支持复制外文后胶囊一键唤起翻译 |
 | **服务** | 单通道配置（`Base URL / API Key / 模型 / 模式 / 启用`）、DeepSeek / Ollama / 自定义预设、表单校验、15s 快速草稿测试（不落盘、强制 `noCache`）、打开配置目录/日志 |
 | **日志** | 集中展示最近 100 条翻译与测试调用；支持 `全部 / 成功 / 失败` 筛选与计数、点击行复制原文与结果/报错、一键清空、打开原始日志文件 |
-| **设置** | **界面**：跟随系统/深/浅色、悬浮/刘海、贴边隐藏（一直 / 挡住窗口时 / 从不）、左/中/右、悬停展开、剪贴板提示、全屏隐藏、跟随鼠标屏幕、减少动画。<br>**系统**：开机自动启动（实时读取 `HKCU\...\Run` 与任务管理器 `StartupApproved`）、静默启动、启动时拉起 Muyu、退出时停止后台服务、全局唤出快捷键（`Alt+Space / Ctrl+Alt+M / Ctrl+Shift+M`）、打开 Windows 启动项设置、创建/修复快捷方式、重启后台服务 |
+| **设置** | **界面**：跟随系统/深/浅色、悬浮/刘海、贴边隐藏（一直 / 挡住窗口时 / 从不）、左/中/右、悬停展开、剪贴板提示、全屏隐藏、跟随鼠标屏幕、减少动画。<br>**系统**：开机自动启动（实时读取 `HKCU\...\Run` 与任务管理器 `StartupApproved`）、静默启动、启动时拉起 Muyu、退出时停止后台服务、全局唤出快捷键（`Alt+Space / Ctrl+Alt+M / Ctrl+Shift+M`）、打开 Windows 启动项设置、创建/修复快捷方式、重启后台服务。<br>底部：**检查更新**（GitHub Releases 自动更新，发现新版一键下载安装并重启） |
 
 > 灵动岛仅通过 `http://127.0.0.1:47831` 与本地助手服务通信；若服务尚未运行，exe 启动时会自动在后台无窗口拉起 `helper/windows/server.mjs`。旧版网页面板仍保留在 `helper/ui/`，可通过 `node helper\windows\server.mjs --open` 打开。
 
@@ -95,6 +97,7 @@ npm run build                  # tsc --noEmit && vite build
 npx tauri build --no-bundle    # 生成 release/muyu-island.exe
 ```
 
+- GitHub Actions 自动打包：推送 `v*` 标签（或手动触发 `workflow_dispatch`）后，`.github/workflows/release.yml` 会自动构建并创建 GitHub Release（`MuyuPlus-win-x64.zip`、`muyu-island.exe`、`WebView2Loader.dll`）。
 - 使用 `windows-gnu` 工具链构建时，`WebView2Loader.dll` **必须**与 `muyu-island.exe` 位于同一目录。
 - 若构建目录被沙箱工具打上了 `Low Mandatory Level` 标签，请将 `helper\island\release\` 及其文件恢复为 `Medium` 完整性级别（详见 [常见问题](#-常见问题)）。
 

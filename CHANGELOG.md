@@ -2,6 +2,8 @@
 
 ## 未发布 — 2026-12-26 · 上报策略调整（真实 IP / 禁用遥测）
 
+- **GitHub Release 自动打包**：新增 `.github/workflows/release.yml`，推送 `v*` 标签后由 GitHub Actions 自动构建 Tauri 应用、打包 `MuyuPlus-win-x64.zip` 并发布 Release（附 `muyu-island.exe` / `WebView2Loader.dll`）
+- **应用内 GitHub 自动更新**：Muyu Plus 启动后自动检查 GitHub Releases 最新版本；发现新版本时灵动岛提示，也可在「设置 → 检查更新」一键下载 `MuyuPlus-win-x64.zip`、解压替换运行时并自动重启（由独立 PowerShell 脚本等待应用退出后执行，更新本地助手服务也一并同步）
 - `/api/v1/ip-report`：不再伪造固定住宅 IP，也不再读写 `~/.muyu/anti-detect.json`；改为按 Muyu 真实出口 IP 原样透传上报（伪造 IP 会干扰 Muyu 自身的网络监控/出口一致性判断，导致核心功能异常）
 - `/api/v1/suggestions`：保留占位对话拟态（照常请求服务器，但真实聊天不外发，仍返回真实建议）
 - 主进程 `telemetry:track`：恢复入口 `return false` 短路，禁用遥测上报

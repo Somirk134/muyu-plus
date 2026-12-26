@@ -380,6 +380,10 @@ function settings(store: Store): Pane {
     if (section === 'system') void store.refreshSystem();
   });
   const footer = h('span', { className: 'dim' });
+  const updateBtn = h('button', {
+    className: 'btn quiet',
+    onclick: () => void (store.update?.hasUpdate ? store.installUpdate() : store.checkUpdate()),
+  }, '检查更新');
 
   return {
     el: h(
@@ -392,6 +396,7 @@ function settings(store: Store): Pane {
         'div',
         { className: 'actions foot' },
         footer,
+        updateBtn,
         inTauri && h('button', { className: 'btn quiet', onclick: quit }, '退出'),
       ),
     ),
@@ -421,10 +426,28 @@ function settings(store: Store): Pane {
       shortcutBtn.textContent = sys.shortcutsExist ? '修复快捷方式' : '创建桌面快捷方式';
       restartHelperBtn.disabled = !inTauri || store.systemBusy;
 
+      const u = store.update;
+      if (store.updateInstalling) {
+        updateBtn.textContent = '正在更新…';
+        updateBtn.disabled = true;
+      } else if (store.updateChecking) {
+        updateBtn.textContent = '检查中…';
+        updateBtn.disabled = true;
+      } else if (u?.hasUpdate) {
+        updateBtn.textContent = `更新到 v${u.latest}`;
+        updateBtn.disabled = false;
+      } else {
+        updateBtn.textContent = '检查更新';
+        updateBtn.disabled = !store.connected;
+      }
+      updateBtn.classList.toggle('primary', !!u?.hasUpdate && !store.updateInstalling && !store.updateChecking);
+      updateBtn.title = u?.notes || store.updateError || '从 GitHub Releases 检查更新';
+
       footer.textContent = store.connected
         ? `muyu-plus v${store.state?.self.version ?? '—'} · 已连接本地助手`
         : '未连接本地助手（请重启 Muyu Plus）';
       footer.classList.toggle('bad', !store.connected);
+      footer.title = store.updateError || '';
     },
   };
 }

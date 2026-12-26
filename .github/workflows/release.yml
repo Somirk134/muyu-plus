@@ -1,0 +1,111 @@
+name: Build and Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag (e.g. v1.15.0)'
+        required: true
+        default: 'v1.15.0'
+
+permissions:
+  contents: write
+
+jobs:
+  windows-release:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Resolve and validate version
+        id: ver
+        shell: pwsh
+        env:
+          RELEASE_TAG: ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag }}
+        run: |
+          $version = (Get-Content helper/island/package.json -Raw | ConvertFrom-Json).version
+          $tag = $env:RELEASE_TAG
+          if (-not $tag) { throw 'Missing release tag' }
+          if ($tag -ne "v$version" -and $tag -ne $version) {
+            throw "Tag '$tag' does not match helper/island/package.json version '$version'"
+          }
+          "version=$version" >> $env:GITHUB_OUTPUT
+          "tag=$tag" >> $env:GITHUB_OUTPUT
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: helper/island/package-lock.json
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Rust build
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: helper/island/src-tauri -> target
+
+      - name: Build frontend and Tauri app
+        working-directory: helper/island
+        shell: pwsh
+        run: |
+          npm ci
+          npm run build
+          npm run tauri build -- --no-bundle
+
+      - name: Stage portable runtime and zip
+        shell: pwsh
+        run: |
+          $stage = 'stage'
+          New-Item -ItemType Directory -Force -Path `
+            "$stage\helper\island\release", `
+            "$stage\helper\windows", `
+            "$stage\helper\ui", `
+            "$stage\provider", `
+            "$stage\scripts", `
+            "dist-release" | Out-Null
+
+          Copy-Item helper\island\src-tauri\target\release\muyu-island.exe "$stage\helper\island\release\muyu-island.exe" -Force
+          $dll = Get-ChildItem helper\island\src-tauri\target\release -Filter WebView2Loader.dll -ErrorAction SilentlyContinue | Select-Object -First 1
+          if (-not $dll) {
+            $dll = Get-ChildItem helper\island\src-tauri\target\release -Recurse -Filter WebView2Loader.dll -ErrorAction SilentlyContinue | Select-Object -First 1
+          }
+          if (-not $dll) { throw 'WebView2Loader.dll not found in Tauri build output' }
+          Copy-Item $dll.FullName "$stage\helper\island\release\WebView2Loader.dll" -Force
+
+          Copy-Item helper\island\package.json "$stage\helper\island\package.json" -Force
+          Copy-Item helper\windows\server.mjs,helper\windows\bridge.js "$stage\helper\windows\" -Force
+          Copy-Item helper\ui\* "$stage\helper\ui\" -Force
+          Copy-Item provider\translation-provider.js,provider\translation-provider.example.json "$stage\provider\" -Force
+          Copy-Item patch-win.mjs,muyu-plus.cmd,README.md,CHANGELOG.md "$stage\" -Force
+          Copy-Item scripts\selftest-win.mjs "$stage\scripts\" -Force
+
+          tar.exe -a -c -f dist-release\MuyuPlus-win-x64.zip -C $stage .
+          Copy-Item "$stage\helper\island\release\muyu-island.exe" dist-release\muyu-island.exe -Force
+          Copy-Item "$stage\helper\island\release\WebView2Loader.dll" dist-release\WebView2Loader.dll -Force
+          Get-ChildItem dist-release | Select-Object Name, Length
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.ver.outputs.tag }}
+          name: Muyu Plus ${{ steps.ver.outputs.tag }}
+          body: |
+            Windows 便携版：
+
+            - 下载 `MuyuPlus-win-x64.zip`，解压到任意目录；运行 `helper/island/release/muyu-island.exe`（或 `muyu-plus.cmd`）即可。
+            - 需要本机已安装 Node.js 18+（用于本地助手服务）。
+            - 应用内置 GitHub 自动更新：启动后自动检查 Release，发现新版本会在灵动岛提示，也可在「设置 → 检查更新」一键下载并重启更新。
+            - 单独上传的 `muyu-island.exe` 与 `WebView2Loader.dll` 为便携单文件，供手动替换使用。
+          files: |
+            dist-release/MuyuPlus-win-x64.zip
+            dist-release/muyu-island.exe
+            dist-release/WebView2Loader.dll
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

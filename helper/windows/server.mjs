@@ -422,12 +422,14 @@ async function fetchLatestTag() {
   const loc = res.headers.get('location') || '';
   const m = /\/releases\/tag\/([^/?#]+)/.exec(loc);
   if (m) return decodeURIComponent(m[1]);
+  if (loc && /\/releases(?:[/?#]|$)/.test(loc)) return null; // 仓库还没有任何 Release
   if (res.status === 200) {
     const html = await res.text();
     const m2 = /\/releases\/tag\/([^"?#]+)/.exec(html);
     if (m2) return decodeURIComponent(m2[1]);
     return null;
   }
+  if (res.status >= 300 && res.status < 400) return null;
   throw new Error(`GitHub Releases HTTP ${res.status}`);
 }
 

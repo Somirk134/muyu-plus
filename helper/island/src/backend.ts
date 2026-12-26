@@ -68,6 +68,27 @@ export interface CmdResult {
   message?: string;
   toast?: string;
   ms?: number;
+  hasUpdate?: boolean;
+  current?: string;
+  latest?: string;
+  notes?: string;
+  htmlUrl?: string;
+  publishedAt?: string;
+  assetName?: string;
+  assetUrl?: string;
+  canInstall?: boolean;
+}
+
+export interface UpdateInfo {
+  hasUpdate: boolean;
+  current: string;
+  latest: string;
+  notes?: string;
+  htmlUrl?: string;
+  publishedAt?: string;
+  assetName?: string;
+  canInstall?: boolean;
+  message?: string;
 }
 
 export interface Backend {
@@ -84,6 +105,8 @@ export interface Backend {
   openConfigDir(): Promise<void>;
   openLog(): Promise<void>;
   clearLog(): Promise<void>;
+  checkUpdate(): Promise<UpdateInfo>;
+  installUpdate(): Promise<string>;
 }
 
 export const SAMPLE_TEXT = 'The build passes locally but fails in CI because the lockfile is out of date.';
@@ -147,12 +170,12 @@ async function getJson<T>(path: string): Promise<T> {
   return (await res.json()) as T;
 }
 
-async function cmd(name: string, extra: Record<string, unknown> = {}): Promise<CmdResult> {
+async function cmd(name: string, extra: Record<string, unknown> = {}, timeoutMs = 30000): Promise<CmdResult> {
   const res = await request('/api/cmd', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ cmd: name, ...extra }),
-  });
+  }, timeoutMs);
   if (!res.ok) throw new Error(`HTTP ${res.status}`);
   const data = (await res.json()) as { payload?: { result?: CmdResult; state?: HelperState } };
   const result = data.payload?.result;
@@ -306,5 +329,23 @@ export const realBackend: Backend = {
   },
   async clearLog() {
     await cmd('clearLog');
+  },
+  async checkUpdate() {
+    const r = await cmd('checkUpdate', { force: true }, 30000);
+    return {
+      hasUpdate: !!r.hasUpdate,
+      current: String(r.current || ''),
+      latest: String(r.latest || ''),
+      notes: r.notes || '',
+      htmlUrl: r.htmlUrl || '',
+      publishedAt: r.publishedAt || '',
+      assetName: r.assetName || '',
+      canInstall: !!r.canInstall,
+      message: r.message || r.toast || '',
+    };
+  },
+  async installUpdate() {
+    const r = await cmd('installUpdate', {}, 120000);
+    return r.message || r.toast || '即将重启完成更新';
   },
 };
