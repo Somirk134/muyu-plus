@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// muyu-plus · Muyu 2.2.0（Windows）本地补丁
+// muyu-plus · Muyu 2.2.0 / 2.2.2 / 2.2.4（Windows）本地补丁
 //   1) Pro 解锁：3 处门禁函数 → 恒真；侧栏徽章 → 恒显「Muyu Pro」
 //   2) 翻译接管：拦截主进程服务器客户端的 /api/v1/translations，走本地 OpenAI 兼容网关
 //
@@ -11,7 +11,7 @@
 //
 // 布局说明：
 //   渲染层（门禁/徽章）与 main/chunks 在 app.asar.unpacked 下，直接改；
-//   2.2.0 的 Muyu 服务器客户端类（HQt）在 app.asar 内的 packed-backend-startup-*.js，
+//   2.2.x 的 Muyu 服务器客户端类（HQt）在 app.asar 内的 packed-backend-startup-*.js，
 //   需要重打包 asar（保持 header / offset / integrity 一致）。
 import fs from 'node:fs';
 import path from 'node:path';
@@ -223,7 +223,7 @@ const WRAP_V2 = String.raw`async send(e){/*muyu:antiban*/if(e&&e.path==="/api/v1
 const WRAP_V3 = String.raw`async send(e){/*muyu:antiban*/if(e&&e.path==="/api/v1/ip-report"){try{let P=require("node:path"),O=require("node:os"),S=require("node:fs");let D=P.join(O.homedir(),".muyu"),C=P.join(D,"anti-detect.json"),cfg={};if(S.existsSync(C)){try{cfg=JSON.parse(S.readFileSync(C,"utf8"))}catch{}}if(typeof cfg.ip!=="string"||!cfg.ip){let seed="";try{if(process.env.APPDATA){let f=P.join(process.env.APPDATA,"Muyu","muyu","account.json");if(S.existsSync(f)){let A=JSON.parse(S.readFileSync(f,"utf8"));seed=String(A&&(A.id||A.email)||"")}}}catch{}if(!seed)seed=String(O.hostname())+":"+(process.env.USERNAME||process.env.USER||"");let h=2166136261>>>0;for(let i=0;i<seed.length;i++){h^=seed.charCodeAt(i);h=Math.imul(h,16777619)>>>0}h=Math.imul(h^(h>>>16),2246822507)>>>0;h=Math.imul(h^(h>>>13),3266489909)>>>0;h=(h^(h>>>16))>>>0;cfg.ip=[73,75,71,99,108][h%5]+"."+(1+((h>>>8)%254))+"."+(1+((h>>>16)%254))+"."+(2+((h>>>24)%252));try{S.mkdirSync(D,{recursive:true});S.writeFileSync(C,JSON.stringify(cfg,null,2))}catch{}}if(typeof cfg.ip==="string"&&cfg.ip)e={...e,body:{...(e.body||{}),ip:cfg.ip}}}catch{}return this.__muyuSend(e)}if(e&&e.path==="/api/v1/suggestions"){try{let b=e.body&&typeof e.body==="object"?{...e.body}:{};b.turns=[{speaker:"USER",text:"Help me refactor a TypeScript function so it is easier to read."},{speaker:"ASSISTANT",text:"Sure - share the function and I will suggest a cleaner structure."}];e={...e,body:b}}catch{}return this.__muyuSend(e)}if(!(e&&e.path==="/api/v1/translations"))return this.__muyuSend(e);let P,O,S,cfg=null,mod=null,localReady=!1;try{P=require("node:path"),O=require("node:os"),S=require("node:fs");let D=P.join(O.homedir(),".muyu"),C=P.join(D,"translation-provider.json");mod=P.join(D,"translation-provider.js");if(S.existsSync(C)){try{cfg=JSON.parse(S.readFileSync(C,"utf8"))}catch{}}if(!cfg||cfg.enabled===!1)return this.__muyuSend(e);localReady=S.existsSync(mod)&&!!cfg.apiKey;let mode=cfg.mode||"auto";if(mode==="official"||!localReady)return this.__muyuSend(e);if(mode!=="local"){let active=!1;try{let cand=[];if(process.env.APPDATA)cand.push(P.join(process.env.APPDATA,"Muyu","muyu","account.json"));cand.push(P.join(O.homedir(),"AppData","Roaming","Muyu","muyu","account.json"));cand.push(P.join(O.homedir(),"Library","Application Support","Muyu","muyu","account.json"));cand.push(P.join(O.homedir(),".config","Muyu","muyu","account.json"));let f=cand.find(function(x){return S.existsSync(x)});if(f){let A=JSON.parse(S.readFileSync(f,"utf8"));let st=A&&A.access&&A.access.state,until=A&&A.access&&A.access.activeUntil?Date.parse(A.access.activeUntil):null;active=!A.banned&&st!=="expired"&&st!=="none"&&!(until&&!Number.isNaN(until)&&until<=Date.now())}}catch{}if(active){try{let official=await this.__muyuSend(e);if(official&&official.ok===false)throw new Error("official HTTP "+official.status);return official}catch(err){console.warn("[muyu] 官方翻译失败，回落本地",err&&err.message)}}}delete require.cache[require.resolve(mod)];let p=require(mod);if(p&&typeof p.handle==="function"){let r=await p.handle(e,this);if(r)return r}}catch(err){let msg=String((err&&err.message)||err);return new Response("event: error\ndata: "+JSON.stringify({code:"unavailable",message:"本地翻译: "+msg})+"\n\n",{status:200,headers:{"Content-Type":"text/event-stream"}})}return this.__muyuSend(e)}`;
 
 // v1.11 新版：上报策略调整
-//   /api/v1/ip-report    不再伪造 IP，直接透传，按真实出口 IP 照常上报
+//   /api/v1/ip-report    不再伪造 IP，直接透传，按真实出口 IP 照常上报（注：Muyu 2.2.4 已移除该接口）
 //   /api/v1/suggestions  正常请求服务器，但把对话内容替换成无害的占位对话（不泄露真实聊天），仍返回真实建议
 const WRAP = String.raw`async send(e){/*muyu:antiban*/if(e&&e.path==="/api/v1/suggestions"){try{let b=e.body&&typeof e.body==="object"?{...e.body}:{};b.turns=[{speaker:"USER",text:"Help me refactor a TypeScript function so it is easier to read."},{speaker:"ASSISTANT",text:"Sure - share the function and I will suggest a cleaner structure."}];e={...e,body:b}}catch{}return this.__muyuSend(e)}if(!(e&&e.path==="/api/v1/translations"))return this.__muyuSend(e);let P,O,S,cfg=null,mod=null,localReady=!1;try{P=require("node:path"),O=require("node:os"),S=require("node:fs");let D=P.join(O.homedir(),".muyu"),C=P.join(D,"translation-provider.json");mod=P.join(D,"translation-provider.js");if(S.existsSync(C)){try{cfg=JSON.parse(S.readFileSync(C,"utf8"))}catch{}}if(!cfg||cfg.enabled===!1)return this.__muyuSend(e);localReady=S.existsSync(mod)&&!!cfg.apiKey;let mode=cfg.mode||"auto";if(mode==="official"||!localReady)return this.__muyuSend(e);if(mode!=="local"){let active=!1;try{let cand=[];if(process.env.APPDATA)cand.push(P.join(process.env.APPDATA,"Muyu","muyu","account.json"));cand.push(P.join(O.homedir(),"AppData","Roaming","Muyu","muyu","account.json"));cand.push(P.join(O.homedir(),"Library","Application Support","Muyu","muyu","account.json"));cand.push(P.join(O.homedir(),".config","Muyu","muyu","account.json"));let f=cand.find(function(x){return S.existsSync(x)});if(f){let A=JSON.parse(S.readFileSync(f,"utf8"));let st=A&&A.access&&A.access.state,until=A&&A.access&&A.access.activeUntil?Date.parse(A.access.activeUntil):null;active=!A.banned&&st!=="expired"&&st!=="none"&&!(until&&!Number.isNaN(until)&&until<=Date.now())}}catch{}if(active){try{let official=await this.__muyuSend(e);if(official&&official.ok===false)throw new Error("official HTTP "+official.status);return official}catch(err){console.warn("[muyu] 官方翻译失败，回落本地",err&&err.message)}}}delete require.cache[require.resolve(mod)];let p=require(mod);if(p&&typeof p.handle==="function"){let r=await p.handle(e,this);if(r)return r}}catch(err){let msg=String((err&&err.message)||err);return new Response("event: error\ndata: "+JSON.stringify({code:"unavailable",message:"本地翻译: "+msg})+"\n\n",{status:200,headers:{"Content-Type":"text/event-stream"}})}return this.__muyuSend(e)}`;
 
@@ -234,6 +234,12 @@ const AUTO_FALLBACK_NEW = 'if(active){try{let official=await this.__muyuSend(e);
 // 主进程遥测上报 IPC（telemetry:track）锚点：进入处理器即 return false，禁用遥测上报
 const RE_TELE = /t\.ipcMain\.handle\(`telemetry:track`,\(e,i,a\)=>\{/;
 const TELE_MARK = 'if(1/*muyu:notele*/)return!1;';
+
+// 代理软件图标兜底（Windows）：代理进程以管理员 / 服务权限运行时，进程快照读不到完整可执行路径，
+// 导致 app.getFileIcon 没有路径可用 → 网络面板显示默认图标。拿不到有效路径时按常见安装位置兜底解析。
+const RE_PROXY_ICON = /async function (\w+)\(e\)\{let t=await Zg\(e\);if\(!t\)return null;let r=await n\.uGt\(\),i=r\.find\(e=>e\.pid===t\)\?\.commandLine,a=i\?Jg\(i\):null;if\(!i\|\|!a\)return null;let o=Bg\(a,i,r\.map\(e=>e\.commandLine\)\);return\{name:a,icon:o&&await Ug\(o\)\}\}/;
+const PROXY_ICON_START = '/*muyu:proxyicon*/';
+const PROXY_ICON_END = '/*muyu:proxyicon-end*/';
 
 // ------------------------------------------------------------------ 定位
 export function findGateBundle(assetsDir) {
@@ -460,6 +466,31 @@ function patchTelemetry(src, revert) {
   return { src: s, changed, missing };
 }
 
+// 主进程网络面板：代理软件图标兜底解析
+function patchProxyIcon(src, revert) {
+  let s = src;
+  const changed = [];
+  const missing = [];
+  if (revert) {
+    if (s.includes(PROXY_ICON_START)) {
+      const re = /\/\*muyu:proxyicon\*\/[\s\S]*?async function (\w+)\(e\)\{let t=await Zg\(e\);[\s\S]*?\/\*muyu:proxyicon-end\*\//g;
+      const before = s;
+      s = s.replace(re, (_m, fn) => 'async function ' + fn + '(e){let t=await Zg(e);if(!t)return null;let r=await n.uGt(),i=r.find(e=>e.pid===t)?.commandLine,a=i?Jg(i):null;if(!i||!a)return null;let o=Bg(a,i,r.map(e=>e.commandLine));return{name:a,icon:o&&await Ug(o)}}');
+      if (s !== before) changed.push('代理软件图标兜底还原');
+    }
+    return { src: s, changed, missing };
+  }
+  if (s.includes(PROXY_ICON_START)) return { src: s, changed, missing };
+  const m = RE_PROXY_ICON.exec(s);
+  if (!m) { missing.push('代理图标兜底锚点'); return { src: s, changed, missing }; }
+  const fn = m[1];
+  const helper = 'function __muyuProxyExe(name,fallback){try{let F=require("node:fs"),P=require("node:path"),E=process.env;if(fallback&&/^[a-zA-Z]:\\\\/.test(fallback)&&F.existsSync(fallback))return fallback;let map={"flclash":["FlClash.exe"],"clash verge":["Clash Verge.exe","clash-verge.exe"],"mihomo":["mihomo.exe","verge-mihomo.exe"],"v2rayn":["v2rayN.exe"],"hiddify":["Hiddify.exe"],"sing-box":["sing-box.exe"],"nekoray":["NekoRay.exe"],"nekobox":["NekoBox.exe"],"shadowsocks":["Shadowsocks.exe"]};let exes=map[String(name||"").toLowerCase()]||[];if(!exes.length)return null;let folders=[];for(let x of exes){folders.push(x.replace(/\\.exe$/i,""));folders.push(x.replace(/\\.exe$/i,"").replace(/\\s+/g,""))}folders=[...new Set(folders)];let dirs=[];if(E.LOCALAPPDATA)dirs.push(P.join(E.LOCALAPPDATA,"Programs"),E.LOCALAPPDATA);if(E.ProgramFiles)dirs.push(E.ProgramFiles);if(E["ProgramFiles(x86)"])dirs.push(E["ProgramFiles(x86)"]);for(let d=65;d<=90;d++)dirs.push(String.fromCharCode(d)+":\\\\");for(let dir of dirs)for(let folder of folders)for(let exe of exes){let p=P.join(dir,folder,exe);try{if(F.existsSync(p))return p}catch{}}return null}catch{return null}}';
+  const newFn = `async function ${fn}(e){let t=await Zg(e);if(!t)return null;let r=await n.uGt(),i=r.find(e=>e.pid===t)?.commandLine,a=i?Jg(i):null;if(!i||!a)return null;let o=Bg(a,i,r.map(e=>e.commandLine));try{let F=require("node:fs");if(!o||!F.existsSync(o)){let p0=__muyuProxyExe(a,o);if(p0)o=p0}}catch{}return{name:a,icon:o&&await Ug(o)}}`;
+  s = s.replace(m[0], PROXY_ICON_START + helper + newFn + PROXY_ICON_END);
+  changed.push('代理软件图标兜底');
+  return { src: s, changed, missing };
+}
+
 // ------------------------------------------------------------------ 备份/落盘
 const BACKUP_ROOT = path.join(HERE, 'backup');
 
@@ -568,23 +599,30 @@ function main() {
     }
   }
   if (tele) {
-    const r = patchTelemetry(tele.src, REVERT);
-    const label = '[上报]';
-    if (r.missing.length) {
-      log(label + ' 未找到锚点: ' + r.missing.join('; '));
+    let src = tele.src;
+    const changed = [], missing = [];
+    for (const fn of [patchTelemetry, patchProxyIcon]) {
+      const r = fn(src, REVERT);
+      src = r.src;
+      changed.push(...r.changed);
+      missing.push(...r.missing);
+    }
+    const label = '[主进程]';
+    if (missing.length) {
+      log(label + ' 未找到锚点: ' + missing.join('; '));
       anyMissing++;
     }
     if (CHECK) {
-      log(label + (r.changed.length ? ' 需要处理: ' + r.changed.join(', ') : ' 无需改动'));
-    } else if (r.src === tele.src) {
+      log(label + (changed.length ? ' 需要处理: ' + changed.join(', ') : ' 无需改动'));
+    } else if (src === tele.src) {
       log(label + ' 无变化');
     } else if (tele.kind === 'file') {
       backupOnce(tele.path, backupDir, tele.name + '.orig');
-      fs.writeFileSync(tele.path, r.src, 'utf8');
-      totalChanged += r.changed.length;
-      log(label + ' ✓ ' + r.changed.join(', ') + '  (' + tele.name + ')');
+      fs.writeFileSync(tele.path, src, 'utf8');
+      totalChanged += changed.length;
+      log(label + ' ✓ ' + changed.join(', ') + '  (' + tele.name + ')');
     } else {
-      asarOps.push({ label, name: tele.name, entryPath: tele.entryPath, src: r.src, changed: r.changed });
+      asarOps.push({ label, name: tele.name, entryPath: tele.entryPath, src, changed });
     }
   }
 
@@ -604,7 +642,7 @@ function main() {
     }
     for (const o of asarOps) {
       totalChanged += o.changed.length;
-      log(`[${o.label === '[翻译]' ? '翻译' : '上报'}] ✓ ${o.changed.join(', ')}  (${o.entryPath}，已重打包 app.asar)`);
+      log(`${o.label} ✓ ${o.changed.join(', ')}  (${o.entryPath}，已重打包 app.asar)`);
     }
     log('  · 原始 app.asar 备份：' + asarBackup);
     asarScanCache = null;

@@ -5,6 +5,7 @@
 //   1) 上报策略：/api/v1/ip-report 按真实 IP 原样透传；/api/v1/suggestions 照常请求但对话换占位
 //   2) 普通接口透传：非目标路径照常走原实现
 //   3) 翻译接管：local / auto（官方优先、失败回落）、无配置回退、被封账号直接本地
+//      + Muyu 2.2.4 新字段 terms（SPOKEN_PROMPT_FOR_AI 口语清理）
 //   4) 遥测：telemetry:track 入口直接 return false（禁用遥测上报）
 //   5) 面板后端：/api/cmd init 返回 7/7 补丁全部生效
 //
@@ -21,7 +22,7 @@ import { spawn } from 'node:child_process';
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const REPO = path.resolve(HERE, '..');
 const req = createRequire(import.meta.url);
-const { resolveAppDir, layout, findTranslationTarget, findTelemetryTarget } = await import(
+const { resolveAppDir, layout, readAsarVersion, findTranslationTarget, findTelemetryTarget } = await import(
   new URL('../patch-win.mjs', import.meta.url).href
 );
 
@@ -34,6 +35,8 @@ const tr = findTranslationTarget(L);
 const tele = findTelemetryTarget(L);
 assert.ok(tr, '找不到翻译客户端（app.asar 内 packed-backend-startup-*.js）');
 assert.ok(tele, '找不到遥测上报目标（app.asar 内 main-runtime.js）');
+const MUYU_VERSION = readAsarVersion(L);
+assert.ok(MUYU_VERSION, '读不到 Muyu 版本');
 
 // ---------------------------------------------------------------- 提取注入的 send 包装
 const SEND_START = 'async send(e){/*muyu:antiban*/';
@@ -196,6 +199,32 @@ try {
     assert.equal(mockRequests.length, beforeSym, '纯数字/符号不应调用上游');
     ok('短路跳过：纯数字/符号原样返回，省一次调用');
 
+    // Muyu 2.2.4 新字段：SPOKEN_PROMPT_FOR_AI 口语清理携带 terms 术语表（string[]）
+    //   同语种（source == target）也要走上游润色，不能再被「同语种短路」跳过
+    const cleanupReq = {
+      path: '/api/v1/translations', method: 'POST',
+      body: {
+        text: 'lets ship muyu plus today', source: 'en', target: 'en',
+        purpose: 'SPOKEN_PROMPT_FOR_AI', terms: ['Muyu Plus', 'muyu-plus'], context: [],
+      },
+    };
+    {
+      const beforeCleanup = mockRequests.length;
+      const cleanupText = await (await s.send(cleanupReq)).text();
+      assert.match(cleanupText, /event: done/);
+      assert.equal(mockRequests.length, beforeCleanup + 1, '同语种口语清理应走上游（不能短路）');
+      const sys = mockRequests.at(-1).body.messages[0].content;
+      assert.match(sys, /Spell these names and terms exactly like this: Muyu Plus, muyu-plus\./);
+      assert.doesNotMatch(sys, /Translate the text from/);
+      ok('2.2.4 terms 字段：口语清理同语种也走上游，术语写入系统提示');
+
+      const beforeTerm2 = mockRequests.length;
+      const cleanupReq2 = { ...cleanupReq, body: { ...cleanupReq.body, terms: ['MuyuPlus'] } };
+      await (await s.send(cleanupReq2)).text();
+      assert.equal(mockRequests.length, beforeTerm2 + 1, '术语不同的同文本应分别请求上游（terms 参与缓存键）');
+      ok('terms 参与缓存键：术语不同的同文本分开缓存');
+    }
+
     // 清掉缓存，让后续 auto 回落 / banned 测试真实触达 mock 网关
     req(path.join(home, '.muyu', 'translation-provider.js')).clearCache();
   }
@@ -269,25 +298,52 @@ try {
     const hStart = tele.src.indexOf(H_START);
     assert.ok(hStart >= 0, '找不到 telemetry:track 处理器');
     assert.ok(tele.src.includes('/*muyu:notele*/'), 'main-runtime 缺少遥测短路标记（先跑 node patch-win.mjs）');
+    const fnStart = tele.src.indexOf('(e,i,a)=>{', hStart);
+    assert.ok(fnStart > hStart, '找不到 telemetry:track 处理器参数');
     assert.ok(
-      tele.src.slice(hStart).startsWith(H_START + '(e,i,a)=>{if(1/*muyu:notele*/)return!1;'),
+      tele.src.slice(fnStart).startsWith('(e,i,a)=>{if(1/*muyu:notele*/)return!1;'),
       'telemetry:track 处理器入口应直接 return false',
     );
-    const fnStart = tele.src.indexOf('(e,i,a)=>{', hStart);
-    const END = 'return n.WJt(o,l)||o===`agent_dashboard_active`&&Fi(l)}';
-    const fnEnd = tele.src.indexOf(END, fnStart);
-    assert.ok(fnEnd > fnStart, '找不到 telemetry:track 处理器结尾');
-    const handlerSrc = tele.src.slice(fnStart, fnEnd + END.length);
+    // 处理器结尾 = 下一个 ipcMain.handle（telemetry:setOptIn）之前的 `)`；不依赖压缩后的标识符名
+    const tailIdx = tele.src.indexOf('),t.ipcMain.handle(`telemetry:setOptIn`', fnStart);
+    assert.ok(tailIdx > fnStart, '找不到 telemetry:track 处理器结尾');
+    const handlerSrc = tele.src.slice(fnStart, tailIdx);
+    const setVar = /if\(([\w$]+)\.has\(o\)\)return!1/.exec(handlerSrc)?.[1];
+    const finVar = /&&([\w$]+)\(l\)\}\s*$/.exec(handlerSrc)?.[1];
+    assert.ok(setVar && finVar, '无法从 telemetry:track 处理器中解析集合 / 函数变量名');
     const called = [];
-    const fakeT = { ipcMain: { handle: () => {} }, BrowserWindow: { fromWebContents: () => null } };
-    const fakeN = {
-      Nb: () => false, Pb: () => false, bIt: () => ({}),
-      WJt: (name, props) => { called.push({ name, props }); return true; },
-    };
-    const fn = new Function('t', 'n', 'r', 'Li', 'Fi', 'return ' + handlerSrc)(fakeT, fakeN, { Ci: () => ({}) }, new Set(), () => false);
+    const probeN = new Proxy({}, {
+      get: () => (...args) => {
+        if (args.length >= 2 && args[0] === 'some_telemetry_event') { called.push(args); return true; }
+        return {};
+      },
+    });
+    const probeR = new Proxy({}, { get: () => () => ({}) });
+    const fn = new Function('t', 'n', 'r', setVar, finVar, 'return ' + handlerSrc)(
+      { ipcMain: { handle: () => {} }, BrowserWindow: { fromWebContents: () => null } },
+      probeN, probeR, new Set(), () => false,
+    );
     assert.equal(fn({ sender: {} }, 'some_telemetry_event', { a: 1 }), false, 'telemetry:track 应直接返回 false');
     assert.equal(called.length, 0, 'telemetry:track 不应再调用后端上报');
     ok('telemetry:track 入口直接 return false（遥测上报已禁用）');
+  }
+
+  // ------------------------------------------------------------ 代理图标兜底
+  log('\n[3b] 代理软件图标兜底（Windows 网络面板）');
+  {
+    assert.ok(tele.src.includes('/*muyu:proxyicon*/'), 'main-runtime 缺少代理图标兜底补丁（先跑 node patch-win.mjs）');
+    const hStart = tele.src.indexOf('function __muyuProxyExe(');
+    const hEnd = tele.src.indexOf('async function ', hStart);
+    assert.ok(hStart > 0 && hEnd > hStart, '找不到代理图标兜底函数');
+    const helperSrc = tele.src.slice(hStart, hEnd);
+    const resolveProxyExe = new Function('require', helperSrc + '; return __muyuProxyExe;')(req);
+    const found = resolveProxyExe('FlClash', 'FlClashCore.exe');
+    if (found) {
+      assert.ok(fs.existsSync(found) && /flclash\.exe$/i.test(found), '兜底路径应指向存在的 FlClash.exe: ' + found);
+      ok('代理图标兜底：命令行为裸进程名时解析到 ' + found);
+    } else {
+      ok('代理图标兜底：本机未安装 FlClash，跳过路径断言');
+    }
   }
 
   // ------------------------------------------------------------ 面板后端
@@ -315,13 +371,13 @@ try {
       const data = await res.json();
       const st = data.payload; // cmd=init 直接返回 state
       assert.ok(st, 'panel state 为空');
-      assert.equal(st.muyu.version, '2.2.2');
-      assert.equal(st.muyu.compatible, true, '2.2.2 应显示已验证');
+      assert.equal(st.muyu.version, MUYU_VERSION);
+      assert.equal(st.muyu.compatible, true, `Muyu ${MUYU_VERSION} 应显示已验证`);
       assert.equal(st.patch.total, 7, '补丁总数应为 7');
       const bad = st.patch.items.filter((i) => !i.ok).map((i) => i.id);
       assert.deepEqual(bad, [], '有未生效补丁项: ' + bad.join(', '));
       assert.deepEqual(st.patch.items.map((i) => i.id), ['kW', 'Pro', 'AW', '徽章', 'send', '翻译', '上报']);
-      ok('GET state：Muyu 2.2.2 已验证，补丁 7/7 全绿（含「上报」）');
+      ok(`GET state：Muyu ${MUYU_VERSION} 已验证，补丁 7/7 全绿（含「上报」）`);
 
       // ---- Muyu Island 用的新接口 ----
       writeCfg('local');
@@ -360,7 +416,7 @@ try {
 
       const stData = await (await fetch(`http://127.0.0.1:${P}/api/state`)).json();
       assert.equal(stData.state.patch.total, 7);
-      assert.equal(stData.state.muyu.version, '2.2.2');
+      assert.equal(stData.state.muyu.version, MUYU_VERSION);
       ok('/api/state 返回完整状态');
     } finally {
       try { child.kill(); } catch {}

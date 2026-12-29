@@ -19,10 +19,10 @@ const HERE = path.dirname(fileURLToPath(import.meta.url));
 const REPO = path.resolve(HERE, '..', '..');
 const UI_DIR = path.join(REPO, 'helper', 'ui');
 const PATCH = path.join(REPO, 'patch-win.mjs');
-const SELF_VERSION = '1.15.1';
+const SELF_VERSION = '1.16.0';
 const REPO_SLUG = 'Somirk134/muyu-plus';
 const RELEASE_ASSET = 'MuyuPlus-win-x64.zip';
-const SUPPORTED = ['2.0.1', '2.0.3', '2.0.4', '2.0.5', '2.0.8', '2.2.0', '2.2.2'];
+const SUPPORTED = ['2.0.1', '2.0.3', '2.0.4', '2.0.5', '2.0.8', '2.2.0', '2.2.2', '2.2.4'];
 const HOME = process.env.USERPROFILE || process.env.HOME || os.homedir();
 const MUYU_DIR = path.join(HOME, '.muyu');
 const CONFIG = path.join(MUYU_DIR, 'translation-provider.json');
@@ -349,6 +349,7 @@ async function handleTranslate(req, res) {
           source: typeof body.source === 'string' ? body.source : 'auto',
           target: typeof body.target === 'string' ? body.target : 'zh-Hans',
           purpose: typeof body.purpose === 'string' ? body.purpose : 'REPLY_FOR_READER',
+          ...(Array.isArray(body.terms) ? { terms: body.terms.filter((t) => typeof t === 'string').slice(0, 200) } : {}),
         },
       },
       undefined,

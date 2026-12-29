@@ -9,6 +9,7 @@
 | 2.0.5 | ✅ 已验证 | `kW`→`TW`、`xze`→`Tze`、`AW`→`EW`；脚本已改为完全不依赖函数名 |
 | 2.2.0（Windows x64） | ✅ 已验证 | 门禁改为 `Rir` / `zir` / `Bir` 并移入 `client-*.js`；翻译客户端在 `app.asar` 内；用 `patch-win.mjs` |
 | 2.2.2（Windows x64） | ✅ 已验证 | 锚点与 2.2.0 完全一致；门禁改名 `TTr` / `ETr` / `DTr`（`client-BAxmIiEu.js`），徽章 `App-Bfx9CxrG.js`，翻译客户端 `packed-backend-startup-lfZTHx26.js` |
+| 2.2.4（Windows x64） | ✅ 已验证 | 锚点与 2.2.2 一致；门禁改名 `FTr` / `ITr` / `LTr`（`client-HnGeOVlq.js`），徽章 `App-DZFJGjbu.js`，翻译客户端 `packed-backend-startup-B5fg_o6e.js`；翻译请求新增 `terms` 字段（已适配） |
 
 ## 网络补丁（直连白名单）
 
@@ -57,15 +58,36 @@ python3 patch.py --net off   # 恢复原生直连（默认）
   `node patch-win.mjs --revert` → 三份文件 SHA256 与原件一致。
 - 未移植：旧版 `--net`（`muyu-direct-hosts` / 内联直连白名单）在 2.2.0 中结构已变，Windows 脚本不提供该开关。
 
+## Muyu 2.2.4（Windows）适配说明
+
+2026-12-29 在 Muyu **2.2.4**（Windows x64，`D:\muyu`，asar 29344066 字节）上适配验证：7 项补丁锚点全部命中，`patch-win.mjs` 无需改正则。
+
+| 目标 | 2.2.2 | 2.2.4 |
+|---|---|---|
+| 门禁 bundle | `client-BAxmIiEu.js`（`TTr` / `ETr` / `DTr`） | `client-HnGeOVlq.js`（`FTr` / `ITr` / `LTr`，函数体锚点不变） |
+| 侧栏徽章 | `App-Bfx9CxrG.js` | `App-DZFJGjbu.js`（锚点不变） |
+| 翻译客户端 | `packed-backend-startup-lfZTHx26.js` | `packed-backend-startup-B5fg_o6e.js` |
+| 遥测 | `main-runtime.js` | 同左，`telemetry:track` 处理器锚点不变（尾部压缩标识符改名） |
+
+相对 2.2.2 的字段变化：
+
+- **翻译请求新增 `terms: string[]`**：`main-runtime` 的 `cleanUpSpoken(e,t,terms)` 把语音词典术语（`{term}`，最多 50 条）并入 `POST /api/v1/translations`，此时 `purpose = SPOKEN_PROMPT_FOR_AI`、`source == target`。上游需做「口语清理」而不是翻译：修正标点/大小写/口语数字，保持原语言与措辞，并按术语表拼写专有名词。本地网关已适配（专用清理提示词 + `Spell these names and terms exactly like this: ...`；`terms` 参与缓存键 / 并发去重；同语种清理不再短路）。
+- `/api/v1/ip-report` **已从 2.2.4 移除**（main-runtime 0 次出现）；`/api/v1/suggestions` 请求体仍为 `{turns, language?}`，占位逻辑照常工作。
+- `account.json` 的 `access`（`state` / `activeUntil`）与 `banned` 未变，3 处门禁与徽章逻辑照常命中；`telemetry:track` 处理器逻辑未变（仅压缩后的标识符改名，selftest 已改为不依赖标识符名）。
+- 新增官方客服会话接口 `/api/v1/support`、`/api/v1/support/messages`、`/api/v1/support/events`、`/api/v1/support/read`、`/api/v1/support/pictures/...`（补丁不拦截，照常透传）；渲染层新增 `muyu.renewal.*` / `muyu.limits.*` 展示文案与设置项 `muyuRenewalDates`，与补丁无关。
+- **网络面板代理图标兜底**（`main-runtime.js` 的 `Qg()`）：代理客户端以管理员 / 服务权限运行时，进程快照的 commandLine 退化为裸 exe 名（如 `FlClashCore.exe`），`Bg()` 找不到完整路径，`app.getFileIcon` 无法取图 → 面板显示默认占位图标。补丁在路径无效时按 `Jg()` 识别出的客户端名兜底解析常见安装位置（含各盘符 `X:\FlClash\FlClash.exe`），标记 `/*muyu:proxyicon*/`；`--revert` 会还原原函数。
+- 备份目录：`backup/2.2.4-win32/`。
+
 ## 上报策略（仅 Windows `patch-win.mjs`）
 
 > 当前策略：IP 按真实出口原样上报；对话建议做占位拟态；主进程遥测直接短接禁用。
 
 | 位置 | 处理 | 方式 |
 |---|---|---|
-| `app.asar → out/main/chunks/packed-backend-startup-*.js` | `POST /api/v1/ip-report` | 原样透传，使用 Muyu 真实出口 IP 上报（不再伪造 IP，也不再读写 `~/.muyu/anti-detect.json`） |
+| `app.asar → out/main/chunks/packed-backend-startup-*.js` | `POST /api/v1/ip-report` | 原样透传，使用 Muyu 真实出口 IP 上报（不再伪造 IP，也不再读写 `~/.muyu/anti-detect.json`）；**Muyu 2.2.4 已移除该接口**，无需处理 |
 | 同上 | `POST /api/v1/suggestions` | 照常请求服务器，但 `body.turns` 替换为无害占位对话，真实聊天不外发，仍返回服务器真实建议 |
 | `app.asar → out/main/main-runtime.js` | 遥测 IPC `telemetry:track` | 处理器入口即 `if(1/*muyu:notele*/)return!1;`，直接短路，不进入后端遥测上报 |
+| `app.asar → out/main/main-runtime.js` | 网络面板代理软件图标 `Qg()` | 拿不到完整 exe 路径时按客户端名兜底解析常见安装位置，再 `app.getFileIcon()`；标记 `/*muyu:proxyicon*/` |
 
 要点：
 

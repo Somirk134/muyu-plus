@@ -1,4 +1,19 @@
 # 更新记录
+## v1.16.0 — 2026-12-29 · 适配 Muyu 2.2.4（Windows）
+
+- 适配 Muyu **2.2.4**（Windows x64，`D:\muyu`，asar 内 `package.json` version = 2.2.4）：
+  - 7 项补丁锚点（门禁 `FTr` / `ITr` / `LTr`、侧栏徽章、`send` / `json`、`telemetry:track`）与 2.2.2 完全一致，`patch-win.mjs` 正则无需改动
+  - 门禁 bundle `client-HnGeOVlq.js`，App bundle `App-DZFJGjbu.js`，翻译客户端 `packed-backend-startup-B5fg_o6e.js`，遥测 `main-runtime.js`
+  - 账号 `account.json` 的 `access` 字段未变（`state` / `activeUntil`，外加 `banned`）；`/api/v1/suggestions` 请求体（`turns` + `language`）与 `telemetry:track` 处理器逻辑未变
+  - 面板 `SUPPORTED` 加入 `2.2.4`；版本号统一 `1.16.0`；本地用 `rustup`（`stable-x86_64-pc-windows-gnu`）+ WinLibs MinGW 重新构建 `muyu-island.exe`（FileVersion `1.16.0`，`helper/island/release/` 下为 `muyu-island.exe` / `muyu-island-v1.16.0.exe`）
+- **字段更新**（Muyu 2.2.4）：`/api/v1/translations` 新增可选 **`terms: string[]`**，用于 `SPOKEN_PROMPT_FOR_AI` 口语清理（来源：语音词典，最多 50 条）；`main-runtime` 的 `cleanUpSpoken(e,t,terms)` 会把它并入翻译请求
+  - `provider/translation-provider.js`：`SPOKEN_PROMPT_FOR_AI` 改为专用「口语清理」提示词（不翻译、保持原语言），把 `terms` 写为 `Spell these names and terms exactly like this: ...`；`terms` 参与缓存键与并发去重；同语种口语清理不再被「同语种短路」跳过
+  - `helper/windows/server.mjs`：`/api/translate` 透传可选 `terms`
+- Muyu 2.2.4 已移除 `/api/v1/ip-report`（main-runtime 中 0 次出现）；`suggestions` 占位与 `telemetry:track` 短路保持不变
+- 修复 Windows 网络面板代理软件图标不显示：代理客户端（如 FlClash）以管理员 / 服务权限运行时，Muyu 的进程快照只拿得到 exe 名（`FlClashCore.exe`），`app.getFileIcon` 没有完整路径可用 → `proxyApp.icon = null` → 面板显示默认占位图标
+  - `patch-win.mjs` 新增主进程补丁「代理软件图标兜底」（`/*muyu:proxyicon*/`）：路径无效 / 不存在时按客户端名映射常见安装位置（`%LOCALAPPDATA%`、`%LOCALAPPDATA%\Programs`、`%ProgramFiles%`、`%ProgramFiles(x86)%` 与各盘符 `X:\<客户端>\<exe>`，覆盖 FlClash / Clash Verge / mihomo / v2rayN / Hiddify / sing-box / NekoRay / NekoBox / Shadowsocks）
+- `scripts/selftest-win.mjs`：版本断言改为动态读取实际安装版本，遥测断言不再依赖压缩标识符名；新增 2 项 `terms` 测试与 1 项代理图标兜底测试（共 23 项）
+
 ## v1.15.1 — 2026-12-26 · 修复自动翻译回落与模式下拉菜单
 
 - 自动模式现在会把官方翻译接口的非 2xx 响应视为失败，并按配置回落本地网关。
