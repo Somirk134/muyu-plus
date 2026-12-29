@@ -75,7 +75,10 @@ python3 patch.py --net off   # 恢复原生直连（默认）
 - `/api/v1/ip-report` **已从 2.2.4 移除**（main-runtime 0 次出现）；`/api/v1/suggestions` 请求体仍为 `{turns, language?}`，占位逻辑照常工作。
 - `account.json` 的 `access`（`state` / `activeUntil`）与 `banned` 未变，3 处门禁与徽章逻辑照常命中；`telemetry:track` 处理器逻辑未变（仅压缩后的标识符改名，selftest 已改为不依赖标识符名）。
 - 新增官方客服会话接口 `/api/v1/support`、`/api/v1/support/messages`、`/api/v1/support/events`、`/api/v1/support/read`、`/api/v1/support/pictures/...`（补丁不拦截，照常透传）；渲染层新增 `muyu.renewal.*` / `muyu.limits.*` 展示文案与设置项 `muyuRenewalDates`，与补丁无关。
-- **网络面板代理图标兜底**（`main-runtime.js` 的 `Qg()`）：代理客户端以管理员 / 服务权限运行时，进程快照的 commandLine 退化为裸 exe 名（如 `FlClashCore.exe`），`Bg()` 找不到完整路径，`app.getFileIcon` 无法取图 → 面板显示默认占位图标。补丁在路径无效时按 `Jg()` 识别出的客户端名兜底解析常见安装位置（含各盘符 `X:\FlClash\FlClash.exe`），标记 `/*muyu:proxyicon*/`；`--revert` 会还原原函数。
+- **网络面板代理图标兜底**（`main-runtime.js` 的 `Qg()`，补丁 v3，标记 `/*muyu:proxyicon:v3*/`）：
+  - 第一步（v1）：代理客户端以管理员 / 服务权限运行时，进程快照的 commandLine 退化为裸 exe 名（如 `FlClashCore.exe`），`Bg()` 找不到完整路径；补丁在路径无效时按 `Jg()` 识别出的客户端名兜底解析常见安装位置（含各盘符 `X:\FlClash\FlClash.exe`）。
+  - 第二步（v3，真正原因）：即使路径正确（实测 `D:\FlClash\FlClash.exe`、`exists=true`），Electron 的 `app.getFileIcon()` 对 FlClash.exe 返回的 `isEmpty=false` 的 32×32 图标其实是 **Windows 通用「应用程序」占位图标**（蓝白窗口），不是 FlClash 的红色 F 图标；而 Windows Shell 的 `SHGetFileInfo` / `System.Drawing.Icon::ExtractAssociatedIcon` 能取到红色 F 真实图标。v3 改用 PowerShell + `ExtractAssociatedIcon` 提取 PNG dataURL 并按路径缓存，失败才回退 `Ug()`。
+  - 调试证据（v2 日志）：`port=7897 pid=39292 · entryCmd="FlClashCore.exe" a=FlClash · Bg="D:\\FlClash\\FlClash.exe" exists=true · direct getFileIcon empty=false size=32x32`。
 - 备份目录：`backup/2.2.4-win32/`。
 
 ## 上报策略（仅 Windows `patch-win.mjs`）
@@ -87,7 +90,7 @@ python3 patch.py --net off   # 恢复原生直连（默认）
 | `app.asar → out/main/chunks/packed-backend-startup-*.js` | `POST /api/v1/ip-report` | 原样透传，使用 Muyu 真实出口 IP 上报（不再伪造 IP，也不再读写 `~/.muyu/anti-detect.json`）；**Muyu 2.2.4 已移除该接口**，无需处理 |
 | 同上 | `POST /api/v1/suggestions` | 照常请求服务器，但 `body.turns` 替换为无害占位对话，真实聊天不外发，仍返回服务器真实建议 |
 | `app.asar → out/main/main-runtime.js` | 遥测 IPC `telemetry:track` | 处理器入口即 `if(1/*muyu:notele*/)return!1;`，直接短路，不进入后端遥测上报 |
-| `app.asar → out/main/main-runtime.js` | 网络面板代理软件图标 `Qg()` | 拿不到完整 exe 路径时按客户端名兜底解析常见安装位置，再 `app.getFileIcon()`；标记 `/*muyu:proxyicon*/` |
+| `app.asar → out/main/main-runtime.js` | 网络面板代理软件图标 `Qg()` | 拿不到完整 exe 路径时按客户端名兜底解析；图标改用 Windows Shell `ExtractAssociatedIcon` 提取真实 PNG dataURL（缓存），失败再回退 `app.getFileIcon()`；标记 `/*muyu:proxyicon:v3*/` |
 
 要点：
 

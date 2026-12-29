@@ -235,11 +235,18 @@ const AUTO_FALLBACK_NEW = 'if(active){try{let official=await this.__muyuSend(e);
 const RE_TELE = /t\.ipcMain\.handle\(`telemetry:track`,\(e,i,a\)=>\{/;
 const TELE_MARK = 'if(1/*muyu:notele*/)return!1;';
 
-// 代理软件图标兜底（Windows）：代理进程以管理员 / 服务权限运行时，进程快照读不到完整可执行路径，
-// 导致 app.getFileIcon 没有路径可用 → 网络面板显示默认图标。拿不到有效路径时按常见安装位置兜底解析。
+// 代理软件图标兜底（Windows）：
+//   v1/v2：代理进程以管理员 / 服务权限运行时，进程快照读不到完整可执行路径，按常见安装位置兜底解析 exe；
+//   v3：即便路径正确，Electron app.getFileIcon() 对部分 exe（如 FlClash）只返回系统通用「应用程序」占位图标，
+//       所以改用 Windows Shell（PowerShell + System.Drawing.Icon::ExtractAssociatedIcon）提取真实图标并缓存，失败再退回 Ug()。
 const RE_PROXY_ICON = /async function (\w+)\(e\)\{let t=await Zg\(e\);if\(!t\)return null;let r=await n\.uGt\(\),i=r\.find\(e=>e\.pid===t\)\?\.commandLine,a=i\?Jg\(i\):null;if\(!i\|\|!a\)return null;let o=Bg\(a,i,r\.map\(e=>e\.commandLine\)\);return\{name:a,icon:o&&await Ug\(o\)\}\}/;
-const PROXY_ICON_START = '/*muyu:proxyicon*/';
-const PROXY_ICON_END = '/*muyu:proxyicon-end*/';
+const PROXY_ICON_START = '/*muyu:proxyicon:v3*/';
+const PROXY_ICON_END = '/*muyu:proxyicon-end:v3*/';
+// 兼容已注入的 v1 / v2 区域（/*muyu:proxyicon*/ 或 /*muyu:proxyicon:v2*/ ... 对应 -end 标记），用于升级 / 回滚
+const PROXY_ICON_REGION = /\/\*muyu:proxyicon(?::v[23])?\*\/[\s\S]*?async function (\w+)\(e\)\{let t=await Zg\(e\);[\s\S]*?\/\*muyu:proxyicon-end(?::v[23])?\*\//g;
+function proxyIconOrigFn(fn) {
+  return 'async function ' + fn + '(e){let t=await Zg(e);if(!t)return null;let r=await n.uGt(),i=r.find(e=>e.pid===t)?.commandLine,a=i?Jg(i):null;if(!i||!a)return null;let o=Bg(a,i,r.map(e=>e.commandLine));return{name:a,icon:o&&await Ug(o)}}';
+}
 
 // ------------------------------------------------------------------ 定位
 export function findGateBundle(assetsDir) {
@@ -472,21 +479,30 @@ function patchProxyIcon(src, revert) {
   const changed = [];
   const missing = [];
   if (revert) {
-    if (s.includes(PROXY_ICON_START)) {
-      const re = /\/\*muyu:proxyicon\*\/[\s\S]*?async function (\w+)\(e\)\{let t=await Zg\(e\);[\s\S]*?\/\*muyu:proxyicon-end\*\//g;
+    if (PROXY_ICON_REGION.test(s)) {
+      PROXY_ICON_REGION.lastIndex = 0;
       const before = s;
-      s = s.replace(re, (_m, fn) => 'async function ' + fn + '(e){let t=await Zg(e);if(!t)return null;let r=await n.uGt(),i=r.find(e=>e.pid===t)?.commandLine,a=i?Jg(i):null;if(!i||!a)return null;let o=Bg(a,i,r.map(e=>e.commandLine));return{name:a,icon:o&&await Ug(o)}}');
+      s = s.replace(PROXY_ICON_REGION, (_m, fn) => proxyIconOrigFn(fn));
       if (s !== before) changed.push('代理软件图标兜底还原');
     }
+    PROXY_ICON_REGION.lastIndex = 0;
     return { src: s, changed, missing };
   }
   if (s.includes(PROXY_ICON_START)) return { src: s, changed, missing };
+  // 已注入旧版（v1/v2）：先还原为原函数，再升级为 v3
+  if (PROXY_ICON_REGION.test(s)) {
+    PROXY_ICON_REGION.lastIndex = 0;
+    s = s.replace(PROXY_ICON_REGION, (_m, fn) => proxyIconOrigFn(fn));
+  }
+  PROXY_ICON_REGION.lastIndex = 0;
   const m = RE_PROXY_ICON.exec(s);
   if (!m) { missing.push('代理图标兜底锚点'); return { src: s, changed, missing }; }
   const fn = m[1];
   const helper = 'function __muyuProxyExe(name,fallback){try{let F=require("node:fs"),P=require("node:path"),E=process.env;if(fallback&&/^[a-zA-Z]:\\\\/.test(fallback)&&F.existsSync(fallback))return fallback;let map={"flclash":["FlClash.exe"],"clash verge":["Clash Verge.exe","clash-verge.exe"],"mihomo":["mihomo.exe","verge-mihomo.exe"],"v2rayn":["v2rayN.exe"],"hiddify":["Hiddify.exe"],"sing-box":["sing-box.exe"],"nekoray":["NekoRay.exe"],"nekobox":["NekoBox.exe"],"shadowsocks":["Shadowsocks.exe"]};let exes=map[String(name||"").toLowerCase()]||[];if(!exes.length)return null;let folders=[];for(let x of exes){folders.push(x.replace(/\\.exe$/i,""));folders.push(x.replace(/\\.exe$/i,"").replace(/\\s+/g,""))}folders=[...new Set(folders)];let dirs=[];if(E.LOCALAPPDATA)dirs.push(P.join(E.LOCALAPPDATA,"Programs"),E.LOCALAPPDATA);if(E.ProgramFiles)dirs.push(E.ProgramFiles);if(E["ProgramFiles(x86)"])dirs.push(E["ProgramFiles(x86)"]);for(let d=65;d<=90;d++)dirs.push(String.fromCharCode(d)+":\\\\");for(let dir of dirs)for(let folder of folders)for(let exe of exes){let p=P.join(dir,folder,exe);try{if(F.existsSync(p))return p}catch{}}return null}catch{return null}}';
-  const newFn = `async function ${fn}(e){let t=await Zg(e);if(!t)return null;let r=await n.uGt(),i=r.find(e=>e.pid===t)?.commandLine,a=i?Jg(i):null;if(!i||!a)return null;let o=Bg(a,i,r.map(e=>e.commandLine));try{let F=require("node:fs");if(!o||!F.existsSync(o)){let p0=__muyuProxyExe(a,o);if(p0)o=p0}}catch{}return{name:a,icon:o&&await Ug(o)}}`;
-  s = s.replace(m[0], PROXY_ICON_START + helper + newFn + PROXY_ICON_END);
+  // v3：真实图标提取（Windows Shell）+ 缓存；失败才退回 Electron 的 Ug()
+  const iconHelper = String.raw`var __muyuIconCache=new Map();function __muyuShellIcon(p){try{if(!p)return Promise.resolve(null);if(__muyuIconCache.has(p))return Promise.resolve(__muyuIconCache.get(p));let cp=require("node:child_process");let esc=String(p).replace(/'/g,"''");let ps="Add-Type -AssemblyName System.Drawing; $ic=[System.Drawing.Icon]::ExtractAssociatedIcon('"+esc+"'); if($ic -eq $null){exit 2}; $bmp=$ic.ToBitmap(); $ms=New-Object System.IO.MemoryStream; $bmp.Save($ms,[System.Drawing.Imaging.ImageFormat]::Png); [Console]::Out.Write([Convert]::ToBase64String($ms.ToArray()))";return new Promise(function(resolve){try{cp.execFile("powershell.exe",["-NoLogo","-NoProfile","-NonInteractive","-Command",ps],{encoding:"utf8",timeout:10000,windowsHide:true,maxBuffer:1048576},function(err,stdout){let u=err||!stdout?null:"data:image/png;base64,"+String(stdout).trim();if(u)__muyuIconCache.set(p,u);resolve(u)})}catch(e){resolve(null)}})}catch(e){return Promise.resolve(null)}}`;
+  const newFn = String.raw`async function ${fn}(e){let t=await Zg(e);if(!t)return null;let r=await n.uGt(),i=r.find(x=>x.pid===t)?.commandLine,a=i?Jg(i):null;if(!i||!a)return null;let o=Bg(a,i,r.map(x=>x.commandLine));try{let F=require("node:fs");if(!o||!F.existsSync(o)){let p0=__muyuProxyExe(a,o);if(p0)o=p0}}catch{}if(!o)return{name:a,icon:null};let ic=await __muyuShellIcon(o);if(!ic)ic=await Ug(o);return{name:a,icon:ic}}`;
+  s = s.replace(m[0], PROXY_ICON_START + helper + iconHelper + newFn + PROXY_ICON_END);
   changed.push('代理软件图标兜底');
   return { src: s, changed, missing };
 }

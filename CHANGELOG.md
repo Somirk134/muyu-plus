@@ -1,4 +1,11 @@
 # 更新记录
+## v1.16.1 — 2026-12-29 · 修复网络面板代理软件图标（真因：Electron getFileIcon 返回通用图标）
+
+- 实测确认 `app.getFileIcon('D:\\FlClash\\FlClash.exe', {size:'normal'})` 虽然 `isEmpty=false`，返回的却是 Windows 通用「应用程序」占位图标（蓝白窗口），而 `System.Drawing.Icon::ExtractAssociatedIcon` / `SHGetFileInfo` 能拿到 FlClash 红色 F 真实图标；v1/v2 的路径兜底因此无效
+- `patch-win.mjs` 代理图标补丁升级到 **v3**（`/*muyu:proxyicon:v3*/`）：`Qg()` 得到 exe 路径后改用 PowerShell + `System.Drawing.Icon::ExtractAssociatedIcon` 提取真实图标 PNG dataURL（按路径缓存，PowerShell 10s 超时），失败才回退 Electron `Ug()`；保留 v1/v2 的路径兜底与升级 / 回滚逻辑
+- `scripts/selftest-win.mjs` 新增 Windows Shell 图标提取断言（共 **24 项**），实跑通过：`D:\FlClash\FlClash.exe → PNG dataURL（1986 字符）`
+- 已应用到 `D:\muyu`（2.2.4，7/7 补丁生效）并重启 Muyu；版本号统一 `1.16.1`
+
 ## v1.16.0 — 2026-12-29 · 适配 Muyu 2.2.4（Windows）
 
 - 适配 Muyu **2.2.4**（Windows x64，`D:\muyu`，asar 内 `package.json` version = 2.2.4）：

@@ -6,7 +6,7 @@
 
 **Muyu 本地增强工具 —— Pro 解锁 · 翻译接管与缓存 · 遥测禁传 · 桌面灵动岛**
 
-[![Version](https://img.shields.io/badge/version-v1.16.0-13796d?style=flat-square)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-v1.16.1-13796d?style=flat-square)](CHANGELOG.md)
 [![Muyu](https://img.shields.io/badge/Muyu-2.2.4%20%7C%202.2.2%20%7C%202.2.0%20%7C%202.0.x-3a7069?style=flat-square)](docs/COMPAT.md)
 [![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20macOS-555?style=flat-square)](#-快速开始)
 [![Node](https://img.shields.io/badge/Node.js-%E2%89%A518-339933?style=flat-square)](#-windowscli-与自检)
@@ -33,10 +33,10 @@
 | **通道策略** | `auto`（官方 Pro 有效时优先官方，失败/失效/封禁自动回落本地）/ `official` / `local` |
 | **翻译性能优化** | LRU 缓存（内存 + 磁盘，500 条 / 7 天 TTL）、并发去重（single-flight）、HTTP/HTTPS keep-alive 连接池与 `ECONNRESET`/`EPIPE` 重试、纯数字/符号与同语种安全短路 |
 | **上报与遥测策略** | Windows 下 `suggestions` 照常请求但以无害占位对话代替真实聊天；主进程 `telemetry:track` 入口直接短路禁用遥测（`ip-report` 在 Muyu 2.2.4 已由官方移除；旧版中原样透传真实出口 IP） |
-| **代理图标兜底（Win）** | 网络面板识别到的代理软件（如 FlClash）以管理员 / 服务权限运行时，进程快照拿不到完整 exe 路径，图标会退化成默认图标；补丁按常见安装位置兜底解析 exe 并调用 `app.getFileIcon` 取应用图标 |
+| **代理图标兜底（Win）** | 网络面板识别到的代理软件（如 FlClash）以管理员 / 服务权限运行时，进程快照拿不到完整 exe 路径，补丁按常见安装位置兜底解析 exe；又因 Electron 的 `app.getFileIcon()` 对部分 exe 只返回系统通用占位图标，v3 改用 Windows Shell（`System.Drawing.Icon::ExtractAssociatedIcon`）提取真实 exe 图标并缓存 |
 | **桌面灵动岛（Win）** | Tauri 2 顶部悬浮/刘海胶囊：贴边 96×3 细线隐藏、悬停 150ms 唤出、全屏自动隐藏、窗口遮挡检测、剪贴板外文提示翻译、开机自启、全局快捷键、独立日志页 |
 | **安全与回滚** | 首次修改自动备份至 `backup/<版本>-<平台>/`；`--revert` 后文件 SHA256 与官方原版一致；服务端 `opBusy` 互斥锁防连点并发损坏 `app.asar` |
-| **端到端自检** | `scripts/selftest-win.mjs` 内置 mock OpenAI 网关与临时 `HOME`，23 项只读断言覆盖补丁逻辑、缓存、并发去重、短路、`terms` 口语清理、遥测、代理图标兜底与本地 API |
+| **端到端自检** | `scripts/selftest-win.mjs` 内置 mock OpenAI 网关与临时 `HOME`，24 项只读断言覆盖补丁逻辑、缓存、并发去重、短路、`terms` 口语清理、遥测、代理图标兜底 / Shell 图标提取与本地 API |
 
 ---
 
@@ -85,7 +85,7 @@ node patch-win.mjs                    # 应用补丁（Pro 解锁 + 翻译接管
 node patch-win.mjs --check            # 只检查补丁状态（不改动任何文件）
 node patch-win.mjs --revert           # 回滚到备份的官方原版
 node patch-win.mjs --app "D:\muyu"    # 手动指定 Muyu 安装目录
-node scripts\selftest-win.mjs         # 运行 23 项只读端到端自检（内置 mock 网关）
+node scripts\selftest-win.mjs         # 运行 24 项只读端到端自检（内置 mock 网关）
 ```
 
 > 应用或回滚后需**重启 Muyu** 生效（CLI 脚本不会强杀进程；面板上的「一键解锁 / 一键恢复」会自动重启）。
@@ -199,7 +199,7 @@ muyu-plus/
 │   ├── Info.plist
 │   └── build.sh                  # macOS App 构建脚本
 ├── scripts/
-│   ├── selftest-win.mjs          # Windows 23 项只读端到端自检
+│   ├── selftest-win.mjs          # Windows 24 项只读端到端自检
 │   ├── archive-muyu.sh           # 历史版本分片归档
 │   ├── create-release.sh         # 发布脚本
 │   └── 一键修复.command           # macOS 双击兜底脚本

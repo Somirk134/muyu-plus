@@ -331,18 +331,23 @@ try {
   // ------------------------------------------------------------ 代理图标兜底
   log('\n[3b] 代理软件图标兜底（Windows 网络面板）');
   {
-    assert.ok(tele.src.includes('/*muyu:proxyicon*/'), 'main-runtime 缺少代理图标兜底补丁（先跑 node patch-win.mjs）');
+    assert.ok(tele.src.includes('/*muyu:proxyicon:v3*/'), 'main-runtime 缺少代理图标兜底补丁 v3（先跑 node patch-win.mjs）');
+    assert.ok(tele.src.includes('function __muyuShellIcon('), 'main-runtime 缺少 Windows Shell 图标提取函数');
     const hStart = tele.src.indexOf('function __muyuProxyExe(');
     const hEnd = tele.src.indexOf('async function ', hStart);
     assert.ok(hStart > 0 && hEnd > hStart, '找不到代理图标兜底函数');
     const helperSrc = tele.src.slice(hStart, hEnd);
-    const resolveProxyExe = new Function('require', helperSrc + '; return __muyuProxyExe;')(req);
-    const found = resolveProxyExe('FlClash', 'FlClashCore.exe');
+    const helpers = new Function('require', helperSrc + '; return { proxy: __muyuProxyExe, icon: __muyuShellIcon };')(req);
+    const found = helpers.proxy('FlClash', 'FlClashCore.exe');
     if (found) {
       assert.ok(fs.existsSync(found) && /flclash\.exe$/i.test(found), '兜底路径应指向存在的 FlClash.exe: ' + found);
       ok('代理图标兜底：命令行为裸进程名时解析到 ' + found);
+      const iconUrl = await helpers.icon(found);
+      assert.ok(typeof iconUrl === 'string' && iconUrl.startsWith('data:image/png;base64,') && iconUrl.length > 500, 'Shell 图标提取应返回 PNG dataURL');
+      ok('Windows Shell 图标提取：' + found + ' → PNG dataURL（' + iconUrl.length + ' 字符）');
     } else {
       ok('代理图标兜底：本机未安装 FlClash，跳过路径断言');
+      ok('Windows Shell 图标提取：本机未安装 FlClash，跳过图标断言');
     }
   }
 
